@@ -816,6 +816,16 @@ namespace platf {
     virtual int set_sink(const std::string &sink) = 0;
 
     /**
+     * @brief Undo set_sink() when streaming stops.
+     *
+     * @param sink Sink that was in use before, or the configured one when there was none.
+     * @return Status from updating sink.
+     */
+    virtual int restore_sink(const std::string &sink) {
+      return set_sink(sink);
+    }
+
+    /**
      * @brief Create a microphone capture stream for the requested layout.
      *
      * @param mapping Opus channel mapping table for the requested layout.

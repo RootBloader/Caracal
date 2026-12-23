@@ -174,4 +174,43 @@ namespace statefile {
    */
   void clear_color_profile_undo();
 
+  /**
+   * @brief Default recording devices the client microphone has not put back.
+   *
+   * Same contract as sdr_white_undo_t: written before the first device is changed,
+   * honoured at the next start if the stream never restored them. A device that was
+   * away when the stream ended stays in it, alone.
+   */
+  struct recording_default_undo_t {
+    std::string previous_console;  ///< UTF-8 endpoint ID; empty when that role has nothing to put back.
+    std::string previous_multimedia;  ///< As previous_console, for the multimedia role.
+    std::string previous_communications;  ///< As previous_console, for the communications role.
+    std::string applied;  ///< The endpoint the roles were given.
+  };
+
+  /**
+   * @brief Record the default recording devices in caracal_state.json before they change.
+   * @param undo The record to persist.
+   * @return Whether the record is on disk; see save_sdr_white_undo.
+   */
+  bool save_recording_default_undo(const recording_default_undo_t &undo);
+
+  /**
+   * @brief Read back the devices left by this or an earlier run.
+   *
+   * A file that exists but can't be read is told apart from one without a record, because
+   * the next save would overwrite the devices in it.
+   *
+   * @return The record, one with an empty `applied` when nothing is outstanding, or
+   *         nothing when the file can't be read.
+   */
+  std::optional<recording_default_undo_t> load_recording_default_undo();
+
+  /**
+   * @brief Forget the outstanding devices, once they have been put back.
+   *
+   * A failed write is logged, not thrown; see clear_sdr_white_undo.
+   */
+  void clear_recording_default_undo();
+
 }  // namespace statefile

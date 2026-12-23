@@ -5,14 +5,18 @@
 #define INITGUID
 
 // standard includes
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
-#include <deque>
+#include <exception>
 #include <filesystem>
 #include <format>
 #include <mutex>
+#include <optional>
+#include <system_error>
 #include <thread>
 #include <vector>
 #include <opus/opus.h>
@@ -32,9 +36,14 @@
 
 // local includes
 #include "audio_timing.h"
+#include "capture_target.h"
+#include "default_roles.h"
+#include "mic_decoder.h"
+#include "mic_reopen.h"
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
+#include "src/state_storage.h"
 #include "steam_audio.h"
 #include "utf_utils.h"
 
@@ -637,6 +646,24 @@ namespace platf::audio {
   }
 
   /**
+   * @brief Open an endpoint by its ID.
+   *
+   * @param device_enum Windows multimedia device enumerator.
+   * @param id Endpoint ID.
+   * @return The endpoint, or an empty handle when it isn't active.
+   */
+  device_t active_device(device_enum_t &device_enum, const std::wstring &id) {
+    device_t device;
+    DWORD state = 0;
+    if (FAILED(device_enum->GetDevice(id.c_str(), &device)) || !device ||
+        FAILED(device->GetState(&state)) || state != DEVICE_STATE_ACTIVE) {
+      return nullptr;
+    }
+
+    return device;
+  }
+
+  /**
    * @brief Windows audio endpoint notification callback registered with MMDevice.
    */
   class audio_notification_t: public ::IMMNotificationClient {
@@ -702,12 +729,13 @@ namespace platf::audio {
     }
 
     /**
-     * @brief Ignore endpoint-add notifications.
+     * @brief Handle a new endpoint.
      *
      * @param pwstrDeviceId Windows endpoint ID for the added device.
-     * @return S_OK because Sunshine does not act on this notification.
+     * @return S_OK after recording that a device arrived.
      */
     HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR pwstrDeviceId) {
+      device_arrived_flag.store(true);
       return S_OK;
     }
 
@@ -732,6 +760,9 @@ namespace platf::audio {
       LPCWSTR pwstrDeviceId,
       DWORD dwNewState
     ) {
+      if (dwNewState == DEVICE_STATE_ACTIVE) {
+        device_arrived_flag.store(true);
+      }
       return S_OK;
     }
 
@@ -757,8 +788,17 @@ namespace platf::audio {
       return default_render_device_changed_flag.exchange(false);
     }
 
+    /**
+     * @brief Checks if a device became available and resets the arrival flag
+     * @return `true` if a device arrived since last call
+     */
+    bool check_device_arrived() {
+      return device_arrived_flag.exchange(false);
+    }
+
   private:
     std::atomic_bool default_render_device_changed_flag;
+    std::atomic_bool device_arrived_flag {true};  ///< Set at first, for a device that came just before this was registered.
   };
 
   /**
@@ -806,9 +846,10 @@ namespace platf::audio {
      * @param frame_size Number of samples captured per audio frame.
      * @param channels_out Channels out.
      * @param continuous Whether silent audio should continue to be emitted.
+     * @param target Endpoint to capture.
      * @return 0 on success; nonzero or negative platform status on failure.
      */
-    int init(std::uint32_t sample_rate, std::uint32_t frame_size, std::uint32_t channels_out, bool continuous) {
+    int init(std::uint32_t sample_rate, std::uint32_t frame_size, std::uint32_t channels_out, bool continuous, const capture_target_t &target) {
       audio_event.reset(CreateEventA(nullptr, FALSE, FALSE, nullptr));
       if (!audio_event) {
         BOOST_LOG(error) << "Couldn't create Event handle"sv;
@@ -839,7 +880,8 @@ namespace platf::audio {
         return -1;
       }
 
-      auto device = default_device(device_enum);
+      follows_default = target.follows_default();
+      auto device = follows_default ? default_device(device_enum) : active_device(device_enum, target.device_id);
       if (!device) {
         return -1;
       }
@@ -957,7 +999,15 @@ namespace platf::audio {
           (*default_endpt_changed_cb)();
         }
 
-        // Reinitialize to pick up the new default device
+        // Reinitialize to pick up the new default device. A chosen endpoint is captured
+        // wherever the default goes.
+        if (follows_default) {
+          return capture_e::reinit;
+        }
+      }
+
+      // Check if the chosen endpoint is back, while the default device stands in for it
+      if (chosen_endpt_back_cb && endpt_notification.check_device_arrived() && (*chosen_endpt_back_cb)()) {
         return capture_e::reinit;
       }
 
@@ -1057,6 +1107,8 @@ namespace platf::audio {
 
     audio_notification_t endpt_notification;  ///< Endpoint notification callback registered with Windows.
     std::optional<std::function<void()>> default_endpt_changed_cb;  ///< Callback invoked when the default endpoint changes.
+    std::optional<std::function<bool()>> chosen_endpt_back_cb;  ///< Asks whether the chosen endpoint is available again.
+    bool follows_default = true;  ///< Whether the default endpoint is captured, whichever it is.
 
     DWORD default_latency_ms;  ///< WASAPI default device period, the longest wait for a packet.
 
@@ -1067,6 +1119,60 @@ namespace platf::audio {
     silence_clock_t::time_point queue_read_at;  ///< When `_fill_buffer` last looked for packets.
 
     HANDLE mmcss_task_handle = nullptr;  ///< MMCSS task handle for the audio capture thread.
+  };
+
+  static_assert(role_count == ERole_enum_count);
+
+  /**
+   * @brief Windows' default devices of one direction, read and set through COM.
+   */
+  class endpoint_roles_t: public default_roles_t {
+  public:
+    /**
+     * @brief Use an audio control's interfaces, which have to outlive this object.
+     *
+     * @param policy Policy interface that sets default devices.
+     * @param device_enum Enumerator that reads them.
+     * @param flow Direction: eRender for playback, eCapture for recording.
+     */
+    endpoint_roles_t(policy_t &policy, device_enum_t &device_enum, EDataFlow flow):
+        policy {policy},
+        device_enum {device_enum},
+        flow {flow} {
+    }
+
+    std::wstring current(std::size_t role) override {
+      device_t device;
+      if (FAILED(device_enum->GetDefaultAudioEndpoint(flow, (ERole) role, &device)) || !device) {
+        return {};
+      }
+
+      wstring_t id;
+      if (FAILED(device->GetId(&id)) || !id) {
+        return {};
+      }
+      return id.get();
+    }
+
+    bool assign(std::size_t role, const std::wstring &id) override {
+      // Copied for the same reason set_format() copies: the interface is undocumented.
+      auto id_copy = id;
+      auto status = policy->SetDefaultEndpoint(id_copy.c_str(), (ERole) role);
+      if (FAILED(status)) {
+        BOOST_LOG(warning) << "Couldn't make ["sv << utf_utils::to_utf8(id) << "] the default device for role ["sv << role << "]: 0x"sv << util::hex(status).to_string_view();
+        return false;
+      }
+      return true;
+    }
+
+    bool available(const std::wstring &id) override {
+      return (bool) active_device(device_enum, id);
+    }
+
+  private:
+    policy_t &policy;
+    device_enum_t &device_enum;
+    EDataFlow flow;
   };
 
   /**
@@ -1170,22 +1276,68 @@ namespace platf::audio {
      * @return Microphone capture object for the requested audio layout.
      */
     std::unique_ptr<mic_t> microphone(const std::uint8_t *mapping, int channels, std::uint32_t sample_rate, std::uint32_t frame_size, bool continuous_audio, [[maybe_unused]] bool host_audio_enabled) override {
+      std::string assigned;
+      {
+        std::lock_guard lock {assigned_mutex};
+        assigned = assigned_sink;
+      }
+      const auto target = capture_target(assigned, config::audio.sink, [this](const std::string &sink) {
+        return sink_device_id(sink);
+      });
+
+      if (target.missing()) {
+        if (!chosen_sink_missing.exchange(true)) {
+          BOOST_LOG(warning) << "Audio sink ["sv << target.sink << "] isn't available, so the default device is captured until it's back"sv;
+        }
+      } else if (chosen_sink_missing.exchange(false)) {
+        BOOST_LOG(info) << "Audio sink ["sv << target.sink << "] is back"sv;
+        if (!assigned.empty()) {
+          // Windows gave the default to another device meanwhile, and applications with it.
+          set_sink(assigned);
+        }
+      }
+
       auto mic = std::make_unique<mic_wasapi_t>();
 
-      if (mic->init(sample_rate, frame_size, channels, continuous_audio)) {
+      if (mic->init(sample_rate, frame_size, channels, continuous_audio, target)) {
         return nullptr;
       }
 
-      // If this is a virtual sink, set a callback that will change the sink back if it's changed
-      auto virtual_sink_info = extract_virtual_sink_info(assigned_sink);
-      if (virtual_sink_info) {
-        mic->default_endpt_changed_cb = [this] {
-          BOOST_LOG(info) << "Resetting sink to ["sv << assigned_sink << "] after default changed";
-          set_sink(assigned_sink);
+      if (target.missing()) {
+        mic->chosen_endpt_back_cb = [this, sink = target.sink] {
+          return !sink_device_id(sink).empty();
+        };
+      } else if (extract_virtual_sink_info(assigned)) {
+        // If this is a virtual sink, set a callback that will change the sink back if it's changed
+        mic->default_endpt_changed_cb = [this, target] {
+          // Setting the sink is reported as a change of default too, and must not lead to another.
+          endpoint_roles_t roles {policy, device_enum, eRender};
+          if (read_roles(roles) == role_ids_t {target.device_id, target.device_id, target.device_id}) {
+            return;
+          }
+
+          BOOST_LOG(info) << "Resetting sink to ["sv << target.sink << "] after default changed";
+          set_sink(target.sink);
         };
       }
 
       return mic;
+    }
+
+    /**
+     * @brief Find the endpoint a sink name stands for.
+     *
+     * @param sink Virtual sink name, or a device's ID or name.
+     * @return Endpoint ID, or empty when the endpoint isn't active.
+     */
+    std::wstring sink_device_id(const std::string &sink) {
+      if (const auto virtual_sink_info = extract_virtual_sink_info(sink)) {
+        const auto &device_id = virtual_sink_info->first;
+        return active_device(device_enum, device_id) ? device_id : std::wstring {};
+      }
+
+      const auto matched = find_device_id(match_all_fields(utf_utils::from_utf8(sink)));
+      return matched ? matched->second : std::wstring {};
     }
 
     /**
@@ -1272,12 +1424,33 @@ namespace platf::audio {
      * @brief Update the sink value on the backend.
      *
      * @param sink Audio sink name to route or capture.
-     * @return Status from updating sink.
+     * @return 0 when the sink was set, or isn't there yet; the number of failed roles or -1 otherwise.
      */
     int set_sink(const std::string &sink) override {
+      if (sink_device_id(sink).empty()) {
+        // microphone() captures the default device until it's there, and then sets it.
+        std::lock_guard lock {assigned_mutex};
+        assigned_sink = sink;
+        return 0;
+      }
+
       auto device_id = set_format(sink);
       if (!device_id) {
         return -1;
+      }
+
+      {
+        std::lock_guard lock {assigned_mutex};
+        if (assigned_device_id.empty()) {
+          endpoint_roles_t roles {policy, device_enum, eRender};
+          host_device_ids = read_roles(roles);
+        }
+        // Set even if a role below fails, because the others still have to be put back.
+        assigned_device_id = *device_id;
+        // Kept to set it back after another application changes it, and for other streams
+        // to capture. Not before its format was accepted, or they'd capture a sink that
+        // nothing plays into.
+        assigned_sink = sink;
       }
 
       int failure {};
@@ -1295,12 +1468,47 @@ namespace platf::audio {
         }
       }
 
-      // Remember the assigned sink name, so we have it for later if we need to set it
-      // back after another application changes it
-      if (!failure) {
-        assigned_sink = sink;
+      return failure;
+    }
+
+    /**
+     * @brief Give each role back the device it had before set_sink().
+     *
+     * A role that was changed since, by hand or by another application, is left alone.
+     * One whose device is gone gets another role's.
+     *
+     * @param sink Used for every role when no previous devices are known.
+     * @return 0 when no role is left on the stream's sink, nonzero otherwise.
+     */
+    int restore_sink(const std::string &sink) override {
+      role_ids_t previous;
+      std::wstring applied;
+      {
+        std::lock_guard lock {assigned_mutex};
+        previous = host_device_ids;
+        applied = assigned_device_id;
+      }
+      if (applied.empty()) {
+        return 0;  // set_sink() never changed a role.
+      }
+      if (previous == role_ids_t {}) {
+        previous.fill(sink_device_id(sink));
       }
 
+      endpoint_roles_t roles {policy, device_enum, eRender};
+      const auto restored = restore_or_share_roles(roles, previous, applied);
+
+      int failure {};
+      for (std::size_t role = 0; role < role_count; ++role) {
+        if (restored.ids[role].empty()) {
+          ++failure;
+        } else if (!restored.pending[role].empty()) {
+          BOOST_LOG(info) << "Playback device ["sv << utf_utils::to_utf8(restored.pending[role]) << "] isn't available, so role ["sv << role << "] gets ["sv << utf_utils::to_utf8(restored.ids[role]) << ']';
+        }
+      }
+      if (failure) {
+        BOOST_LOG(warning) << "Couldn't restore a default playback device for "sv << failure << " of "sv << role_count << " roles"sv;
+      }
       return failure;
     }
 
@@ -1457,56 +1665,21 @@ namespace platf::audio {
       if (!matched_steam) {
         return;
       }
-      auto steam_device_id = matched_steam->second;
+      const auto &steam_device_id = matched_steam->second;
 
-      {
-        // Get the current default audio device (if present)
-        auto current_default_dev = default_device(device_enum);
-        if (!current_default_dev) {
-          return;
+      // Hide the Steam Streaming Speakers for a moment, so Windows picks something else.
+      endpoint_roles_t roles {policy, device_enum, eRender};
+      const bool moved = move_roles_off(roles, steam_device_id, [this, &steam_device_id](bool visible) {
+        auto hr = policy->SetEndpointVisibility(steam_device_id.c_str(), visible ? TRUE : FALSE);
+        if (FAILED(hr)) {
+          BOOST_LOG(warning) << "Failed to "sv << (visible ? "enable"sv : "disable"sv) << " Steam audio device: "sv << util::hex(hr).to_string_view();
+          return false;
         }
-
-        audio::wstring_t current_default_id;
-        current_default_dev->GetId(&current_default_id);
-
-        // If Steam Streaming Speakers are already not default, we're done.
-        if (steam_device_id != current_default_id.get()) {
-          return;
-        }
+        return true;
+      });
+      if (moved) {
+        BOOST_LOG(info) << "Successfully reset default audio device"sv;
       }
-
-      // Disable the Steam Streaming Speakers temporarily to allow the OS to pick a new default.
-      auto hr = policy->SetEndpointVisibility(steam_device_id.c_str(), FALSE);
-      if (FAILED(hr)) {
-        BOOST_LOG(warning) << "Failed to disable Steam audio device: "sv << util::hex(hr).to_string_view();
-        return;
-      }
-
-      // Get the newly selected default audio device
-      auto new_default_dev = default_device(device_enum);
-
-      // Enable the Steam Streaming Speakers again
-      hr = policy->SetEndpointVisibility(steam_device_id.c_str(), TRUE);
-      if (FAILED(hr)) {
-        BOOST_LOG(warning) << "Failed to enable Steam audio device: "sv << util::hex(hr).to_string_view();
-        return;
-      }
-
-      // If there's now no audio device, the Steam Streaming Speakers were the only device available.
-      // There's no other device to set as the default, so just return.
-      if (!new_default_dev) {
-        return;
-      }
-
-      audio::wstring_t new_default_id;
-      new_default_dev->GetId(&new_default_id);
-
-      // Set the new default audio device
-      for (int x = 0; x < (int) ERole_enum_count; ++x) {
-        policy->SetDefaultEndpoint(new_default_id.get(), (ERole) x);
-      }
-
-      BOOST_LOG(info) << "Successfully reset default audio device"sv;
     }
 
 #ifdef STEAM_DRIVER_SUBDIR
@@ -1561,8 +1734,9 @@ namespace platf::audio {
         return false;
       }
 
-      // Get the current default audio device (if present)
-      auto old_default_dev = default_device(device_enum);
+      // Get the current default audio devices (if present)
+      endpoint_roles_t roles {policy, device_enum, eRender};
+      const auto old_default_ids = read_roles(roles);
 
       BOOL reboot_required = FALSE;
       if (!fn_UpdateDriverForPlugAndPlayDevicesW(nullptr, driver.hardware_id, inf_path.c_str(), INSTALLFLAG_FORCE, &reboot_required)) {
@@ -1592,16 +1766,9 @@ namespace platf::audio {
                            << "different one than Caracal writes to."sv;
       }
 
-      // If there was a previous default device, restore that original device as the
-      // default output device just in case installing the new one changed it.
-      if (old_default_dev) {
-        audio::wstring_t old_default_id;
-        old_default_dev->GetId(&old_default_id);
-
-        for (int x = 0; x < (int) ERole_enum_count; ++x) {
-          policy->SetDefaultEndpoint(old_default_id.get(), (ERole) x);
-        }
-      }
+      // If there were previous default devices, restore them as the default output
+      // devices just in case installing the new one changed them.
+      assign_roles(roles, old_default_ids);
 
       if (reboot_required) {
         BOOST_LOG(info) << "Windows wants a reboot to finish installing the "sv << driver.display_name << " driver"sv;
@@ -1655,7 +1822,11 @@ namespace platf::audio {
 
     policy_t policy;  ///< Windows policy configuration interface used to switch default audio devices.
     audio::device_enum_t device_enum;  ///< Device enumerator used to query and watch audio endpoints.
-    std::string assigned_sink;  ///< Virtual sink assigned while Sunshine captures host audio.
+    std::mutex assigned_mutex;  ///< Guards the three below, which every stream's capture thread uses.
+    std::string assigned_sink;  ///< Sink last given to set_sink().
+    std::wstring assigned_device_id;  ///< Device set_sink() last gave the roles.
+    role_ids_t host_device_ids;  ///< Each role's device before set_sink() first changed it.
+    std::atomic_bool chosen_sink_missing {false};  ///< Whether the default device stands in for the chosen sink.
   };
 }  // namespace platf::audio
 
@@ -1699,6 +1870,10 @@ namespace platf {
     if (audio_ctrl.init() == 0) {
       audio_ctrl.reset_default_device();
     }
+
+    // A stream that crashed, or ended while the previous device was away, leaves the
+    // Streaming Microphone as the default recording device. Nothing plays into it now.
+    steam_audio::restore_recording_default();
 
     // Put the Streaming Microphone into the one format the client sends, once,
     // here rather than at stream time. Doing it while nothing has the endpoint
@@ -1845,15 +2020,6 @@ namespace platf::steam_audio {
 
   namespace {
 
-    // ONE format, everywhere, for both pins of the virtual cable.
-    //
-    // The driver copies raw bytes between its render and capture pins with no
-    // conversion of any kind, so the two only carry sound when they are set to
-    // exactly the same thing. 48 kHz mono is that thing: 48 kHz is Opus's own
-    // decode rate, so nothing is ever resampled, and mono is what the client
-    // sends and what a microphone is, so nothing is duplicated either. See
-    // mic_pin_formats() for the sample width, which is not a free choice.
-    constexpr int MIC_SAMPLE_RATE = 48000;  ///< Rate the client encodes at, and the pin rate.
     /// Cushion written into the render buffer before playback starts, and the
     /// shallowest the adaptive cushion will ever go back to. Three packets'
     /// worth: enough to absorb a late one without being audible as delay.
@@ -1949,9 +2115,18 @@ namespace platf::steam_audio {
     /// Where the output limiter starts folding. Speech sits well below this;
     /// only codec overshoot reaches it.
     constexpr float LIMIT_THRESHOLD = 0.891f;  // -1 dBFS
+
+    // ONE format, everywhere, for both pins of the virtual cable.
+    //
+    // The driver copies raw bytes between its render and capture pins with no
+    // conversion of any kind, so the two only carry sound when they are set to
+    // exactly the same thing. 48 kHz mono is that thing: 48 kHz is Opus's own
+    // decode rate, so nothing is ever resampled, and mono is what the client
+    // sends and what a microphone is, so nothing is duplicated either. See
+    // mic_pin_formats() for the sample width, which is not a free choice. The
+    // rate is MIC_SAMPLE_RATE, in mic_decoder.h.
     constexpr WORD MIC_CHANNELS = 1;  ///< A microphone is mono.
-    /// The longest Opus frame the client can send, 60 ms at 48 kHz.
-    constexpr int MIC_MAX_FRAME_SAMPLES = 2880;
+
     /// Roughly half a second of 20 ms packets. Past this the link is not
     /// keeping up and holding more only adds delay to what finally plays.
     constexpr std::size_t MIC_QUEUE_DEPTH = 25;
@@ -2008,6 +2183,105 @@ namespace platf::steam_audio {
     }
 
     /**
+     * @brief Keeps the default recording devices the client microphone replaced in the state file.
+     */
+    class recording_default_record_t: public audio::role_record_t {
+    public:
+      std::optional<audio::role_loan_t> load() override {
+        const auto undo = statefile::load_recording_default_undo();
+        if (!undo) {
+          BOOST_LOG(warning) << "Couldn't read which default recording devices to restore, so they stay as they are"sv;
+          return std::nullopt;
+        }
+        return audio::role_loan_t {
+          {
+            utf_utils::from_utf8(undo->previous_console),
+            utf_utils::from_utf8(undo->previous_multimedia),
+            utf_utils::from_utf8(undo->previous_communications),
+          },
+          utf_utils::from_utf8(undo->applied),
+        };
+      }
+
+      bool save(const audio::role_loan_t &loan) override {
+        return statefile::save_recording_default_undo({
+          utf_utils::to_utf8(loan.previous[eConsole]),
+          utf_utils::to_utf8(loan.previous[eMultimedia]),
+          utf_utils::to_utf8(loan.previous[eCommunications]),
+          utf_utils::to_utf8(loan.applied),
+        });
+      }
+
+      void clear() override {
+        statefile::clear_recording_default_undo();
+      }
+    };
+
+    /**
+     * @brief Makes the Steam Streaming Microphone the default recording device while it exists.
+     *
+     * Applications that record from the default device then hear the client. Every
+     * session with a microphone holds one, and they share the takeover. Created and
+     * destroyed on a thread that has COM initialized. Nothing it does is worth ending the
+     * stream for, so no exception leaves it.
+     */
+    class recording_default_t {
+    public:
+      /**
+       * @brief Take over the default recording device.
+       *
+       * @param device_id The Streaming Microphone's recording endpoint.
+       */
+      explicit recording_default_t(const std::wstring &device_id) {
+        try {
+          std::lock_guard lock {mutex};
+          if (control.init()) {
+            return;
+          }
+
+          audio::endpoint_roles_t roles {control.policy, control.device_enum, eCapture};
+          joined = true;  // Before join(), which counts this session even if it throws.
+          if (takeover.join(roles, device_id, record)) {
+            BOOST_LOG(info) << "The Steam Streaming Microphone is the default recording device until the client microphone closes"sv;
+          }
+        } catch (const std::exception &e) {
+          BOOST_LOG(warning) << "Couldn't make the Steam Streaming Microphone the default recording device: "sv << e.what();
+        }
+      }
+
+      ~recording_default_t() {
+        if (!joined) {
+          return;
+        }
+
+        try {
+          std::lock_guard lock {mutex};
+          audio::endpoint_roles_t roles {control.policy, control.device_enum, eCapture};
+          const auto restored = takeover.leave(roles, record);
+          if (restored.count) {
+            BOOST_LOG(info) << "Restored the default recording device"sv;
+          }
+          if (restored.pending != audio::role_ids_t {}) {
+            BOOST_LOG(warning) << "Couldn't restore every default recording device. Caracal tries again after the next client microphone and at its next start"sv;
+          }
+        } catch (const std::exception &e) {
+          BOOST_LOG(warning) << "Couldn't restore the default recording device: "sv << e.what();
+        }
+      }
+
+      recording_default_t(const recording_default_t &) = delete;
+      recording_default_t &operator=(const recording_default_t &) = delete;
+
+    private:
+      static inline std::mutex mutex;
+      static inline audio::role_takeover_t takeover;  ///< Guarded by `mutex`.
+
+      audio::audio_control_t control;
+      recording_default_record_t record;
+      bool joined = false;
+    };
+
+    /**
      * @brief Writes decoded client microphone audio into the Steam virtual mic.
      */
     class wasapi_mic_sink_t: public mic_sink_t {
@@ -2019,49 +2293,52 @@ namespace platf::steam_audio {
       std::string stop() override {
         join_worker();
         // The worker has exited, so its counters are safe to read here.
+        if (opens == 0) {
+          return std::format("the device never played, {} packets discarded", discarded);
+        }
         long mean_depth = depth_samples ? frames_to_ms(depth_sum / depth_samples) : 0;
+        const auto &loss = decoder.loss();
         return std::format(
-          "{} packets decoded, {} decode failures, {} write failures, {} starvations, {} late + {} quiet packets dropped, depth {} ms mean, {} ms peak",
-          dequeued, decode_failed, write_failed, starvations, dropped_late, dropped_quiet, mean_depth, frames_to_ms(depth_peak)
+          "{} packets decoded, {} lost ones recovered + {} concealed, {} duplicate or out-of-order packets ignored, {} decode failures, {} write failures, {} starvations, {} late + {} quiet packets dropped, depth {} ms mean, {} ms peak, device reopened {} times, {} packets discarded while it was closed",
+          dequeued, loss.recovered, loss.concealed, loss.late, decode_failed, write_failed, starvations, dropped_late, dropped_quiet, mean_depth, frames_to_ms(depth_peak), opens - 1, discarded
         );
       }
 
-      void submit(const std::uint8_t *opus, std::size_t length) override {
+      bool submit(std::uint32_t sequence, const std::uint8_t *opus, std::size_t length) override {
         if (!opus || length == 0) {
-          return;
+          return false;
         }
 
         {
           std::lock_guard lock {mutex};
           if (stopping) {
-            return;
+            return false;
           }
-          // Drop from the front, not the back. The newest audio is the audio
-          // somebody is waiting to hear; the oldest is already late.
-          while (queue.size() >= MIC_QUEUE_DEPTH) {
-            queue.pop_front();
-            ++dropped;
+          if (!playing) {
+            // Held until the device opens, this would only be delay.
+            ++discarded;
+            return false;
           }
-          queue.emplace_back(opus, opus + length);
+          dropped += queue.push(sequence, std::vector<std::uint8_t>(opus, opus + length));
         }
         wake.notify_one();
+        return true;
       }
 
       /**
-       * @brief Start the render thread and wait for it to report ready.
+       * @brief Start the render thread, which opens the device on its own time.
        *
-       * @param error Set to a reason when startup failed.
-       * @return `true` when audio is playing into the device.
+       * Opening takes up to a few hundred milliseconds, and retrying takes seconds. The
+       * caller is on the way to starting the stream's audio, so it doesn't wait for either.
+       *
+       * @param error Set to a reason when the thread could not be created.
+       * @return `true` when the thread is running.
        */
       bool start(std::string &error) {
-        worker = std::thread {&wasapi_mic_sink_t::run, this};
-
-        std::unique_lock lock {mutex};
-        ready_signal.wait(lock, [this]() {
-          return started || start_failed;
-        });
-        if (start_failed) {
-          error = start_error;
+        try {
+          worker = std::thread {&wasapi_mic_sink_t::run, this};
+        } catch (const std::system_error &e) {
+          error = std::format("Windows would not create its thread ({})", e.code().value());
           return false;
         }
         return true;
@@ -2083,7 +2360,7 @@ namespace platf::steam_audio {
       }
 
       /**
-       * @brief Open the device and pump decoded audio into it.
+       * @brief Play until the session ends, reopening the device when it fails.
        *
        * Every COM object here is created and released on this thread, because
        * COM apartments are per-thread and the caller's thread is not this one.
@@ -2091,42 +2368,118 @@ namespace platf::steam_audio {
       void run() {
         audio::co_init_t co;
 
+        if (auto opus_error = decoder.open(); opus_error != OPUS_OK) {
+          BOOST_LOG(warning) << "Client microphone is off: the Opus decoder would not start (error "sv << opus_error << ')';
+          return;
+        }
+
+        mic_reopen_t reopen;
+        // Kept while the device is reopened, or every hiccup would switch applications
+        // to another microphone and back.
+        std::optional<recording_default_t> recording_default;
+        while (true) {
+          std::string failure;
+          device_missing = false;
+          bool ended = play(reopen, recording_default, failure);
+          {
+            std::lock_guard lock {mutex};
+            playing = false;
+            discarded += queue.size();
+            queue.clear();
+            ended = ended || stopping;
+          }
+          if (ended) {
+            break;
+          }
+
+          // A device that was never there isn't coming back in the next few seconds. One
+          // that has played may only be missing while its driver restarts.
+          std::optional<std::chrono::milliseconds> delay;
+          if (!device_missing || opens > 0) {
+            delay = reopen.failed(std::chrono::steady_clock::now());
+          }
+          if (!delay) {
+            BOOST_LOG(warning) << "Client microphone is off: "sv << failure;
+            break;
+          }
+          BOOST_LOG(info) << "Client microphone isn't playing, trying again in "sv << delay->count() << " ms: "sv << failure;
+
+          std::unique_lock lock {mutex};
+          if (wake.wait_for(lock, *delay, [this]() {
+                return stopping;
+              })) {
+            break;
+          }
+        }
+
+        // submit() adds to this on the socket thread for as long as the sink is registered.
+        std::size_t dropped_total = 0;
+        {
+          std::lock_guard lock {mutex};
+          dropped_total = dropped;
+        }
+        if (dropped_total) {
+          BOOST_LOG(warning) << "Client microphone dropped "sv << dropped_total
+                             << " packets because the render queue was full"sv;
+        }
+      }
+
+      /**
+       * @brief Whether a WASAPI status means the client is dead and only a new one can play.
+       *
+       * The device was removed or changed format, the Windows audio service stopped, or
+       * the audio engine took the client's resources back.
+       *
+       * @param status Status returned by an audio client.
+       * @return `true` when the device has to be reopened.
+       */
+      static bool device_gone(HRESULT status) {
+        return status == AUDCLNT_E_DEVICE_INVALIDATED ||
+               status == AUDCLNT_E_SERVICE_NOT_RUNNING ||
+               status == AUDCLNT_E_RESOURCES_INVALIDATED;
+      }
+
+      /**
+       * @brief Count a failed write, and note it when the device has to be reopened.
+       *
+       * @param status Status the audio client returned.
+       */
+      void note_write_failure(HRESULT status) {
+        ++write_failed;
+        last_write_error = status;
+        if (device_gone(status)) {
+          lost_status = status;
+        }
+      }
+
+      /**
+       * @brief Open the device and pump decoded audio into it until something stops it.
+       *
+       * @param reopen Told when the device starts.
+       * @param recording_default Filled in when the client's first packet arrives.
+       * @param failure Set to a reason when the device failed.
+       * @return `true` when the session ended, `false` when the device failed.
+       */
+      bool play(mic_reopen_t &reopen, std::optional<recording_default_t> &recording_default, std::string &failure) {
         audio::audio_client_t audio_client;
         audio::audio_render_t render_client;
         HANDLE buffer_event = nullptr;
         UINT32 buffer_frames = 0;
-        std::string failure;
 
-        if (!open_device(audio_client, render_client, buffer_event, buffer_frames, failure)) {
-          // open_device creates the event partway through, so a later failure leaves it open.
-          if (buffer_event) {
-            CloseHandle(buffer_event);
-          }
-          std::lock_guard lock {mutex};
-          start_failed = true;
-          start_error = failure;
-          ready_signal.notify_all();
-          return;
-        }
-
+        // open_device creates the event partway through, so a later failure leaves it open.
         auto close_event = util::fail_guard([&buffer_event]() {
           if (buffer_event) {
             CloseHandle(buffer_event);
           }
         });
 
-        int opus_error = 0;
-        auto decoder = opus_decoder_create(MIC_SAMPLE_RATE, MIC_CHANNELS, &opus_error);
-        if (!decoder || opus_error != OPUS_OK) {
-          std::lock_guard lock {mutex};
-          start_failed = true;
-          start_error = std::format("The Opus decoder for the microphone would not start (error {})", opus_error);
-          ready_signal.notify_all();
-          return;
+        if (!open_device(audio_client, render_client, buffer_event, buffer_frames, failure)) {
+          return false;
         }
-        auto free_decoder = util::fail_guard([decoder]() {
-          opus_decoder_destroy(decoder);
-        });
+
+        // Whatever was decoded before the device failed is no longer what comes next.
+        decoder.reset();
+        lost_status = S_OK;
 
         // Prime the buffer before starting, and keep a cushion in it.
         //
@@ -2170,29 +2523,50 @@ namespace platf::steam_audio {
         trim_margin_frames = (UINT32) ((std::uint64_t) out_rate * MIC_TRIM_MARGIN_MS / 1000);
         drop_margin_frames = (UINT32) ((std::uint64_t) out_rate * MIC_DROP_MARGIN_MS / 1000);
 
+        // Measurements of a device that has since been closed say nothing about this one.
+        clean_writes = 0;
+        last_packet = {};
+        depth_floor_current = DEPTH_UNSET;
+        depth_floor_previous = DEPTH_UNSET;
+        burst_peak_current = 0;
+        burst_peak_previous = 0;
+        depth_window_packets = 0;
+        queued_packets = 0;
+        resample_pos = 0;
+        resample_prev = 0;
+
         prime_silence(render_client, buffer_frames, 0, cushion_frames);
         primed = true;
 
-        audio_client->Start();
+        if (auto status = audio_client->Start(); FAILED(status)) {
+          failure = std::format("Windows would not start the Steam Streaming Microphone (0x{:x})", (std::uint32_t) status);
+          return false;
+        }
         auto stop_client = util::fail_guard([&audio_client]() {
           audio_client->Stop();
         });
 
+        const auto started_at = std::chrono::steady_clock::now();
+        reopen.started(started_at);
+        if (++opens == 1) {
+          warning_window_start = started_at;
+        }
         {
           std::lock_guard lock {mutex};
-          started = true;
-          ready_signal.notify_all();
+          playing = true;
         }
 
         BOOST_LOG(info) << "Client microphone is playing into the Steam Streaming Microphone: "sv
                         << buffer_frames << "-frame buffer, "sv << PREROLL_MS << " ms primed, cushion "sv
                         << PREROLL_MS << " to "sv << frames_to_ms(cushion_ceiling_frames) << " ms"sv;
-        warning_window_start = std::chrono::steady_clock::now();
-
-        std::vector<float> decoded(MIC_MAX_FRAME_SAMPLES * MIC_CHANNELS);
 
         while (true) {
-          std::vector<std::uint8_t> packet;
+          if (FAILED(lost_status)) {
+            failure = std::format("Windows took the Steam Streaming Microphone away (0x{:x})", (std::uint32_t) lost_status);
+            return false;
+          }
+
+          std::optional<mic_packet_t> packet;
           {
             std::unique_lock lock {mutex};
             // A timeout rather than a plain wait so the loop still notices
@@ -2201,90 +2575,116 @@ namespace platf::steam_audio {
               return stopping || !queue.empty();
             });
             if (stopping) {
-              break;
+              return true;
             }
-            if (queue.empty()) {
+            if (!queue.empty() && !recording_default) {
+              // Not before the client sends something: the microphone is offered to every
+              // client, and one that never uses it must not cost the PC its own. The switch
+              // takes a while, so it comes before a packet is taken and the queue counted.
+              lock.unlock();
+              recording_default.emplace(recording_id);
               continue;
             }
-            packet = std::move(queue.front());
-            queue.pop_front();
-            // Read while the lock is already held, so the depth reported later
-            // costs no second acquisition.
-            queued_packets = queue.size();
+            packet = queue.pop();
+            if (packet) {
+              // Read while the lock is already held, so the depth reported later
+              // costs no second acquisition.
+              queued_packets = queue.size();
+            }
           }
 
-          ++dequeued;
+          if (!packet) {
+            // Nothing is written while the client is muted, so ask after the device here.
+            // Otherwise the first words after a mute are lost to reopening it.
+            UINT32 padding = 0;
+            auto status = audio_client->GetCurrentPadding(&padding);
+            if (device_gone(status)) {
+              lost_status = status;
+            }
+            continue;
+          }
+
           if (queued_packets > queued_peak) {
             queued_peak = queued_packets;
           }
 
-          auto frames = opus_decode_float(decoder, packet.data(), (opus_int32) packet.size(),
-                                          decoded.data(), MIC_MAX_FRAME_SAMPLES, 0);
-          if (frames <= 0) {
-            // One bad packet is a gap, not a broken microphone.
-            ++decode_failed;
-            last_decode_error = frames;
-            report();
+          auto decoded = decoder.decode(*packet, [&](float *samples, int frames, std::size_t following) {
+            following_frames = following;
+            play_frame(audio_client, render_client, buffer_event, buffer_frames, samples, frames);
+          });
+          if (decoded == 0) {
             continue;
           }
 
-          // Measure, then keep the signal inside unity.
-          //
-          // Opus decodes to float and is free to overshoot: a client peaking at
-          // 0.87 came back at 1.0 here, and everything above unity is clipped
-          // flat by the device, which is what turned loud syllables to
-          // distortion while quiet passages stayed clean. Measured before the
-          // limiter so the reported peak is what the decoder really produced.
-          //
-          // packet_peak is this packet alone, and it is what tells the depth
-          // control whether dropping this packet would be audible. It comes for
-          // free out of a loop that was already reading every sample.
-          float packet_peak = 0;
-          for (int i = 0; i < frames; ++i) {
-            float magnitude = decoded[i] < 0 ? -decoded[i] : decoded[i];
-            if (magnitude > packet_peak) {
-              packet_peak = magnitude;
-            }
-            signal_energy += (double) decoded[i] * decoded[i];
-            ++signal_samples;
+          ++dequeued;
+          if (decoded < 0) {
+            // One bad packet is a gap, not a broken microphone.
+            ++decode_failed;
+            last_decode_error = decoded;
           }
-          if (packet_peak > signal_peak) {
-            signal_peak = packet_peak;
-          }
-
-          // Soft limiter, not a hard clamp. Below the threshold the curve is
-          // the identity, so ordinary speech is untouched; above it the
-          // remaining headroom is compressed along a curve that stays
-          // continuous at the threshold and never reaches unity. Hard clamping
-          // would stop the wraparound but keep the square edges that make the
-          // distortion audible.
-          for (int i = 0; i < frames; ++i) {
-            float sample = decoded[i];
-            float magnitude = sample < 0 ? -sample : sample;
-            if (magnitude > LIMIT_THRESHOLD) {
-              float sign = sample < 0 ? -1.0f : 1.0f;
-              float excess = magnitude - LIMIT_THRESHOLD;
-              float headroom = 1.0f - LIMIT_THRESHOLD;
-              decoded[i] = sign * (LIMIT_THRESHOLD + headroom * (excess / (excess + headroom)));
-              ++limited_samples;
-            }
-          }
-
-          write_frames(audio_client, render_client, buffer_event, buffer_frames,
-                       decoded.data(), (UINT32) frames, packet_peak);
           report();
         }
+      }
 
-        // submit() adds to this on the socket thread for as long as the sink is registered.
-        std::size_t dropped_total = 0;
-        {
-          std::lock_guard lock {mutex};
-          dropped_total = dropped;
+      /**
+       * @brief Level one decoded frame and write it into the device.
+       *
+       * Frames rebuilt for lost packets come through here too, one at a time, so the
+       * depth control treats them as the packets they stand in for.
+       *
+       * @param audio_client Client of the open device.
+       * @param render_client Render client to write through.
+       * @param buffer_event Event the device signals when it has taken a buffer.
+       * @param buffer_frames Size of the whole render buffer.
+       * @param samples Decoded mono samples, changed in place.
+       * @param frames How many.
+       */
+      void play_frame(audio::audio_client_t &audio_client, audio::audio_render_t &render_client,
+                      HANDLE buffer_event, UINT32 buffer_frames, float *samples, int frames) {
+        // Measure, then keep the signal inside unity.
+        //
+        // Opus decodes to float and is free to overshoot: a client peaking at
+        // 0.87 came back at 1.0 here, and everything above unity is clipped
+        // flat by the device, which is what turned loud syllables to
+        // distortion while quiet passages stayed clean. Measured before the
+        // limiter so the reported peak is what the decoder really produced.
+        //
+        // packet_peak is this packet alone, and it is what tells the depth
+        // control whether dropping this packet would be audible. It comes for
+        // free out of a loop that was already reading every sample.
+        float packet_peak = 0;
+        for (int i = 0; i < frames; ++i) {
+          float magnitude = samples[i] < 0 ? -samples[i] : samples[i];
+          if (magnitude > packet_peak) {
+            packet_peak = magnitude;
+          }
+          signal_energy += (double) samples[i] * samples[i];
+          ++signal_samples;
         }
-        if (dropped_total) {
-          BOOST_LOG(warning) << "Client microphone dropped "sv << dropped_total
-                             << " packets because the render queue was full"sv;
+        if (packet_peak > signal_peak) {
+          signal_peak = packet_peak;
         }
+
+        // Soft limiter, not a hard clamp. Below the threshold the curve is
+        // the identity, so ordinary speech is untouched; above it the
+        // remaining headroom is compressed along a curve that stays
+        // continuous at the threshold and never reaches unity. Hard clamping
+        // would stop the wraparound but keep the square edges that make the
+        // distortion audible.
+        for (int i = 0; i < frames; ++i) {
+          float sample = samples[i];
+          float magnitude = sample < 0 ? -sample : sample;
+          if (magnitude > LIMIT_THRESHOLD) {
+            float sign = sample < 0 ? -1.0f : 1.0f;
+            float excess = magnitude - LIMIT_THRESHOLD;
+            float headroom = 1.0f - LIMIT_THRESHOLD;
+            samples[i] = sign * (LIMIT_THRESHOLD + headroom * (excess / (excess + headroom)));
+            ++limited_samples;
+          }
+        }
+
+        write_frames(audio_client, render_client, buffer_event, buffer_frames,
+                     samples, (UINT32) frames, packet_peak);
       }
 
       /**
@@ -2560,6 +2960,7 @@ namespace platf::steam_audio {
         // adding a second.
         auto matched = control.find_device_id(control.match_steam_microphone(), eRender);
         if (!matched) {
+          device_missing = true;
           error = "The Steam Streaming Microphone is not installed. Install it under Extensions.";
           return false;
         }
@@ -2574,9 +2975,11 @@ namespace platf::steam_audio {
 
         auto capture_match = control.find_device_id(control.match_steam_microphone(), eCapture);
         if (!capture_match) {
+          device_missing = true;
           error = "The Steam Streaming Microphone has no recording endpoint";
           return false;
         }
+        recording_id = capture_match->second;
 
         // Put both pins on one format before anything is activated on either.
         //
@@ -2983,10 +3386,11 @@ namespace platf::steam_audio {
        * away from being written. Priming a whole cushion of silence there puts
        * 100 ms in and then lands 80 ms of real audio on top of it, so the depth
        * comes out of a starvation at 180 ms in a 200 ms buffer. Counting the
-       * queue makes the insert only the part that will still be missing.
+       * queue makes the insert only the part that will still be missing. Frames
+       * the packet in hand still brings after a loss count the same way.
        */
       UINT32 prime_target(UINT32 frames) const {
-        auto pending = (std::uint64_t) std::min(queued_packets, MIC_QUEUE_DEPTH) * frames;
+        auto pending = (std::uint64_t) (std::min(queued_packets, MIC_QUEUE_DEPTH) + following_frames) * frames;
         return (std::uint64_t) cushion_frames > pending ? cushion_frames - (UINT32) pending : 0;
       }
 
@@ -3144,7 +3548,9 @@ namespace platf::steam_audio {
 
         while (written < frames) {
           UINT32 padding = 0;
-          if (FAILED(audio_client->GetCurrentPadding(&padding))) {
+          auto status = audio_client->GetCurrentPadding(&padding);
+          if (FAILED(status)) {
+            note_write_failure(status);
             return;
           }
 
@@ -3159,10 +3565,9 @@ namespace platf::steam_audio {
 
           UINT32 chunk = std::min(room, frames - written);
           BYTE *buffer = nullptr;
-          auto status = render_client->GetBuffer(chunk, &buffer);
+          status = render_client->GetBuffer(chunk, &buffer);
           if (FAILED(status) || !buffer) {
-            ++write_failed;
-            last_write_error = status;
+            note_write_failure(status);
             return;
           }
 
@@ -3178,7 +3583,11 @@ namespace platf::steam_audio {
               }
             }
           }
-          render_client->ReleaseBuffer(chunk, 0);
+          status = render_client->ReleaseBuffer(chunk, 0);
+          if (FAILED(status)) {
+            note_write_failure(status);
+            return;
+          }
           written += chunk;
           frames_written += chunk;
         }
@@ -3249,6 +3658,7 @@ namespace platf::steam_audio {
         }
         last_report = now;
         last_frames_written = frames_written;
+        const auto &loss = decoder.loss();
         double rms = signal_samples ? std::sqrt(signal_energy / (double) signal_samples) : 0;
         // Mean depth over the whole stream so far, not since the last report:
         // the cushion moves on the scale of minutes and the mean is what says
@@ -3257,6 +3667,8 @@ namespace platf::steam_audio {
 
         BOOST_LOG(debug) << "Client microphone sink: "sv << dequeued << " packets, "sv
                          << frames_written << " frames written, "sv
+                         << loss.recovered << " lost packets recovered + "sv << loss.concealed << " concealed, "sv
+                         << loss.late << " duplicate or out-of-order packets ignored, "sv
                          << decode_failed << " decode failures (last "sv << last_decode_error << "), "sv
                          << write_failed << " write failures (last 0x"sv
                          << util::hex(last_write_error).to_string_view() << "), "sv
@@ -3339,6 +3751,7 @@ namespace platf::steam_audio {
       std::uint64_t dropped_late = 0;
       std::size_t queued_packets = 0;
       std::size_t queued_peak = 0;
+      std::size_t following_frames = 0;  ///< Frames still to come from the packet being decoded.
 
       // Linear resampler state, carried across packets so the seam between two
       // does not click fifty times a second. Unused when the capture pin is
@@ -3346,6 +3759,8 @@ namespace platf::steam_audio {
       double resample_pos = 0;
       float resample_prev = 0;
       std::vector<float> resampled;
+
+      mic_decoder_t decoder;  ///< Touched only by the worker thread.
 
       // Touched only by the worker thread, so plain counters rather than
       // atomics: the thread that increments them is the thread that prints them.
@@ -3364,6 +3779,10 @@ namespace platf::steam_audio {
       std::uint64_t write_stalls = 0;
       int last_decode_error = 0;
       HRESULT last_write_error = S_OK;
+      std::uint64_t opens = 0;  ///< Times the device started playing.
+      HRESULT lost_status = S_OK;  ///< The failure that means the open device is dead.
+      bool device_missing = false;  ///< The last open found no device at all.
+      std::wstring recording_id;  ///< Endpoint applications record the client from.
 
       // Counter values at the last problem warning, and when it was logged.
       std::uint64_t warned_decode_failed = 0;
@@ -3376,13 +3795,11 @@ namespace platf::steam_audio {
       std::thread worker;
       std::mutex mutex;
       std::condition_variable wake;
-      std::condition_variable ready_signal;
-      std::deque<std::vector<std::uint8_t>> queue;
+      mic_queue_t queue {MIC_QUEUE_DEPTH};
       std::size_t dropped = 0;
+      std::uint64_t discarded = 0;  ///< Packets that arrived while no device was open.
       bool stopping = false;
-      bool started = false;
-      bool start_failed = false;
-      std::string start_error;
+      bool playing = false;  ///< The device is open and started, so packets are worth queueing.
     };
 
   }  // namespace
@@ -3414,6 +3831,27 @@ namespace platf::steam_audio {
       BOOST_LOG(warning) << "Steam Streaming Microphone pins would not take a shared format ("sv
                          << outcome << "). Set the same Default Format on both halves of the device"sv
                          << " in Sound settings, or recorded audio will play at the wrong rate."sv;
+    }
+  }
+
+  void restore_recording_default() {
+    recording_default_record_t record;
+    const auto loan = record.load();
+    if (!loan || loan->applied.empty()) {
+      return;
+    }
+
+    audio::co_init_t co;
+    audio::audio_control_t control;
+    if (control.init()) {
+      return;
+    }
+
+    // Right after Windows starts, a USB microphone may not be there yet. It stays in the
+    // record for the next stream or start then.
+    audio::endpoint_roles_t roles {control.policy, control.device_enum, eCapture};
+    if (audio::settle_roles(roles, *loan, record).count) {
+      BOOST_LOG(info) << "Restored the default recording device left over from an earlier stream"sv;
     }
   }
 

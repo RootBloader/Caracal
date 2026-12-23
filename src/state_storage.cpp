@@ -1194,6 +1194,95 @@ namespace statefile {
     }
   }
 
+  bool save_recording_default_undo(const recording_default_undo_t &undo) {
+    if (undo.applied.empty()) {
+      return false;
+    }
+    migrate_recent_state_keys();
+    const auto &path_str = caracal_state_path();
+    if (path_str.empty()) {
+      return false;
+    }
+
+    std::lock_guard<std::mutex> guard(state_mutex());
+    const fs::path path(path_str);
+
+    pt::ptree root;
+    if (load_tree_for_update(path, root) == json_load_result_e::failed) {
+      return false;
+    }
+
+    auto &root_node = ensure_root(root);
+    root_node.put("recording_default_undo.previous_console", undo.previous_console);
+    root_node.put("recording_default_undo.previous_multimedia", undo.previous_multimedia);
+    root_node.put("recording_default_undo.previous_communications", undo.previous_communications);
+    root_node.put("recording_default_undo.applied", undo.applied);
+    try {
+      write_tree(path, root);
+    } catch (const std::exception &e) {
+      BOOST_LOG(error) << "statefile: failed to write "sv << path.string() << ": "sv << e.what();
+      return false;
+    }
+    return true;
+  }
+
+  std::optional<recording_default_undo_t> load_recording_default_undo() {
+    migrate_recent_state_keys();
+    const auto &path_str = caracal_state_path();
+    if (path_str.empty()) {
+      return std::nullopt;
+    }
+
+    std::lock_guard<std::mutex> guard(state_mutex());
+    const fs::path path(path_str);
+
+    pt::ptree root;
+    if (load_tree_for_update(path, root) == json_load_result_e::failed) {
+      return std::nullopt;
+    }
+
+    try {
+      auto root_node_opt = root.get_child_optional("root");
+      if (!root_node_opt) {
+        return recording_default_undo_t {};
+      }
+      auto undo_opt = root_node_opt->get_child_optional("recording_default_undo");
+      if (!undo_opt) {
+        return recording_default_undo_t {};
+      }
+      recording_default_undo_t undo;
+      undo.previous_console = undo_opt->get<std::string>("previous_console", "");
+      undo.previous_multimedia = undo_opt->get<std::string>("previous_multimedia", "");
+      undo.previous_communications = undo_opt->get<std::string>("previous_communications", "");
+      undo.applied = undo_opt->get<std::string>("applied", "");
+      return undo;
+    } catch (const std::exception &e) {
+      BOOST_LOG(warning) << "Failed to read the default recording device undo record: "sv << e.what();
+      return std::nullopt;
+    }
+  }
+
+  void clear_recording_default_undo() {
+    const auto &path_str = caracal_state_path();
+    if (path_str.empty()) {
+      return;
+    }
+
+    std::lock_guard<std::mutex> guard(state_mutex());
+    const fs::path path(path_str);
+
+    pt::ptree root;
+    if (load_tree_for_update(path, root) == json_load_result_e::failed) {
+      return;
+    }
+    ensure_root(root).erase("recording_default_undo");
+    try {
+      write_tree(path, root);
+    } catch (const std::exception &e) {
+      BOOST_LOG(error) << "statefile: failed to write "sv << path.string() << ": "sv << e.what();
+    }
+  }
+
   std::vector<std::string> load_virtual_display_devices() {
     migrate_recent_state_keys();
     const auto &path_str = caracal_state_path();

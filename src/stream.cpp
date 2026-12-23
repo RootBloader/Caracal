@@ -1965,8 +1965,9 @@ namespace stream {
   /**
    * @brief Open a microphone sink for this session, if one is wanted.
    *
-   * Never fails the stream. A host with no Steam Streaming Microphone, or one
-   * that will not open, logs the reason once and streams without a microphone.
+   * Never fails or delays the stream. The sink opens the Steam Streaming Microphone
+   * on its own thread. If there isn't one, or it won't open, the sink logs the reason
+   * once and the stream carries on without a microphone.
    *
    * @param session Session to attach the microphone to.
    * @return The sink, or null when there is none.
@@ -2059,10 +2060,13 @@ namespace stream {
       return;
     }
 
-    ++mic_submitted;
-    ++entry->played;
+    std::uint32_t sequence = 0;
+    std::memcpy(&sequence, datagram.data() + sizeof(SS_PING::payload) + 4, sizeof(sequence));
+    if (entry->sink->submit(util::endian::big(sequence), plaintext.data(), plaintext.size())) {
+      ++mic_submitted;
+      ++entry->played;
+    }
     mic_report();
-    entry->sink->submit(plaintext.data(), plaintext.size());
   }
 
   void recvThread(broadcast_ctx_t &ctx) {

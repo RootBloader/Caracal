@@ -3,6 +3,8 @@ Caracal
 Caracal is a modified version of Sunshine, copyright LizardByte and the
 Sunshine contributors. https://github.com/LizardByte/Sunshine
 It also includes code from Vibeshine. https://github.com/Nonary/vibeshine
+Its client microphone loss handling is adapted from Rubylight.
+https://github.com/RamazanKara/Rubylight
 
 Caracal's own code and Sunshine's are distributed under the GNU General Public
 License, version 3. LICENSE has the full text. Caracal also links
