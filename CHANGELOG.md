@@ -5,6 +5,9 @@ itself are in its own history.
 
 ## [Unreleased]
 
+- Normal quality 7.1 audio plays the subwoofer and both side channels through the correct speakers. The three were swapped with each other.
+- Continuous audio sends silence at normal speed while nothing plays. It sent one packet every 100 ms.
+
 ## [2.4.8] - 2026-12-22
 
 Caracal streams a Windows PC's desktop and games to [Serval](https://github.com/RootBloader/Serval) on a Mac. It runs on 64-bit Windows 10 and 11.
