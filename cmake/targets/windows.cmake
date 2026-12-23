@@ -206,11 +206,27 @@ target_link_libraries(caracal_test_pipes
         ${PLATFORM_LIBRARIES})
 target_compile_options(caracal_test_pipes PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
 
+# Audio rules that can be decided without a device or a stream. The WASAPI code
+# around them can't run here, so whatever it has to get right is kept apart from it.
+add_executable(caracal_test_audio EXCLUDE_FROM_ALL
+        "${CMAKE_SOURCE_DIR}/tests/unit/test_audio_mapping.cpp")
+set_target_properties(caracal_test_audio PROPERTIES CXX_STANDARD 23)
+target_include_directories(caracal_test_audio PRIVATE
+        "${CMAKE_SOURCE_DIR}"
+        "${CARACAL_GTEST_SOURCE_DIR}/googletest/include")
+target_link_libraries(caracal_test_audio
+        gtest
+        gtest_main
+        ${CMAKE_THREAD_LIBS_INIT}
+        ${PLATFORM_LIBRARIES})
+target_compile_options(caracal_test_audio PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+
 add_custom_target(caracal_tests DEPENDS
         caracal_test_jumpstart
         caracal_test_legacy_pairing
         caracal_test_service_main
         caracal_test_application_identity
+        caracal_test_audio
         caracal_test_clipboard
         caracal_test_crate
         caracal_test_pipes)
