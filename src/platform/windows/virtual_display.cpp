@@ -37,15 +37,11 @@ namespace {
     using remove_fn_t = HRESULT(WINAPI *)(WCS_PROFILE_MANAGEMENT_SCOPE, PCWSTR, LUID, UINT32, BOOL);
     using set_default_fn_t = HRESULT(WINAPI *)(WCS_PROFILE_MANAGEMENT_SCOPE, PCWSTR, COLORPROFILETYPE, COLORPROFILESUBTYPE, LUID, UINT32);
     using get_default_fn_t = HRESULT(WINAPI *)(WCS_PROFILE_MANAGEMENT_SCOPE, LUID, UINT32, COLORPROFILETYPE, COLORPROFILESUBTYPE, LPWSTR *);
-    using get_user_scope_fn_t = HRESULT(WINAPI *)(LUID, UINT32, WCS_PROFILE_MANAGEMENT_SCOPE *);
 
     add_fn_t add {};
     remove_fn_t remove {};
     set_default_fn_t set_default {};
     get_default_fn_t get_default {};
-    /// Not part of available(): only Caracal Color's scope read needs it, and
-    /// the association helpers work without it.
-    get_user_scope_fn_t get_user_scope {};
 
     bool available() const {
       return add && remove && set_default && get_default;
@@ -63,7 +59,6 @@ namespace {
       result.remove = reinterpret_cast<advanced_color_api_t::remove_fn_t>(GetProcAddress(module, "ColorProfileRemoveDisplayAssociation"));
       result.set_default = reinterpret_cast<advanced_color_api_t::set_default_fn_t>(GetProcAddress(module, "ColorProfileSetDisplayDefaultAssociation"));
       result.get_default = reinterpret_cast<advanced_color_api_t::get_default_fn_t>(GetProcAddress(module, "ColorProfileGetDisplayDefault"));
-      result.get_user_scope = reinterpret_cast<advanced_color_api_t::get_user_scope_fn_t>(GetProcAddress(module, "ColorProfileGetDisplayUserScope"));
       return result;
     }();
     return api;
@@ -429,23 +424,6 @@ namespace VDISPLAY {
     );
     result.success = SUCCEEDED(result.association_status);
     return result;
-  }
-
-  std::optional<bool> display_reads_system_wide_profiles(const std::wstring &monitor_device_path) {
-    const auto &api = advanced_color_api();
-    if (!api.get_user_scope) {
-      return std::nullopt;
-    }
-    const auto target = advanced_color_target_for_monitor(monitor_device_path);
-    if (!target) {
-      return std::nullopt;
-    }
-
-    WCS_PROFILE_MANAGEMENT_SCOPE scope = WCS_PROFILE_MANAGEMENT_SCOPE_SYSTEM_WIDE;
-    if (FAILED(api.get_user_scope(target->target_adapter_id, target->source_id, &scope))) {
-      return std::nullopt;
-    }
-    return scope == WCS_PROFILE_MANAGEMENT_SCOPE_SYSTEM_WIDE;
   }
 
   std::optional<std::string> get_display_color_mode(const std::wstring &monitor_device_path) {

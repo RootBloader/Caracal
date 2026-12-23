@@ -41,7 +41,7 @@ file(GLOB NVPREFS_FILES CONFIGURE_DEPENDS
 include_directories(SYSTEM "${CMAKE_SOURCE_DIR}/third-party/ViGEmClient/include")
 include_directories(SYSTEM "${CMAKE_SOURCE_DIR}/third-party")
 set(SUNSHINE_WINDOWS_VDISPLAY_SOURCES
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/color_profile_mirror.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/color_profile_recovery.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/sdr_white_level.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display_sunshine.cpp")

@@ -72,7 +72,6 @@
 #include "video.h"
 
 #ifdef _WIN32
-  #include "platform/windows/color_profile_mirror.h"
   #include "platform/windows/display_helper_request_helpers.h"
   #include "platform/windows/misc.h"
   #include "platform/windows/virtual_display.h"
@@ -863,9 +862,8 @@ namespace nvhttp {
       return 0;
     }
     if (!config::video.caracal_color) {
-      // The host half of Caracal Color is off: the white pin and the profile
-      // mirror are one feature, and zero is the value every consumer reads as
-      // "leave Windows alone".
+      // The host half of Caracal Color is off, and zero is the value every
+      // consumer reads as "leave Windows alone".
       return 0;
     }
 
@@ -3545,237 +3543,32 @@ namespace nvhttp {
 
 #ifdef _WIN32
   /**
-   * @brief Strict base64 for the color-profile body. Rejects anything that is
-   * not canonical: wrong length, characters outside the alphabet, or data
-   * after the padding. The decoded bytes go on to be parsed as an ICC file,
-   * so the decoder refusing garbage early keeps the parser's job small.
-   */
-  std::optional<std::vector<std::uint8_t>> decode_base64_strict(const std::string &text) {
-    static constexpr auto value_of = [](const char c) -> int {
-      if (c >= 'A' && c <= 'Z') {
-        return c - 'A';
-      }
-      if (c >= 'a' && c <= 'z') {
-        return c - 'a' + 26;
-      }
-      if (c >= '0' && c <= '9') {
-        return c - '0' + 52;
-      }
-      if (c == '+') {
-        return 62;
-      }
-      if (c == '/') {
-        return 63;
-      }
-      return -1;
-    };
-
-    if (text.empty() || text.size() % 4 != 0) {
-      return std::nullopt;
-    }
-    std::size_t padding = 0;
-    if (text.back() == '=') {
-      padding = text[text.size() - 2] == '=' ? 2 : 1;
-    }
-
-    std::vector<std::uint8_t> out;
-    out.reserve(text.size() / 4 * 3);
-    for (std::size_t i = 0; i < text.size(); i += 4) {
-      int values[4];
-      for (std::size_t j = 0; j < 4; ++j) {
-        const char c = text[i + j];
-        if (c == '=') {
-          // '=' is only valid inside the final group's padding positions.
-          if (i + 4 != text.size() || j < 4 - padding) {
-            return std::nullopt;
-          }
-          values[j] = 0;
-          continue;
-        }
-        values[j] = value_of(c);
-        if (values[j] < 0) {
-          return std::nullopt;
-        }
-      }
-      const std::uint32_t chunk = (values[0] << 18) | (values[1] << 12) | (values[2] << 6) | values[3];
-      out.push_back(static_cast<std::uint8_t>(chunk >> 16));
-      if (i + 4 != text.size() || padding < 2) {
-        out.push_back(static_cast<std::uint8_t>(chunk >> 8));
-      }
-      if (i + 4 != text.size() || padding < 1) {
-        out.push_back(static_cast<std::uint8_t>(chunk));
-      }
-    }
-    return out;
-  }
-
-  /// A Mac display profile is a few hundred bytes to a few hundred KB; a
-  /// pathological cLUT profile tops out around 2 MB. Anything bigger is not a
-  /// display profile.
-  constexpr std::size_t COLOR_PROFILE_MAX_ICC_BYTES = 4 * 1024 * 1024;
-
-  /**
-   * @brief Caracal Color: apply the client display's color identity.
+   * @brief Answer the display profile that Serval 1.10.9 and earlier send.
    *
-   * `POST /color-profile/apply` with the negotiated mode, the raw ICC bytes
-   * of the client's display profile, and a parametric summary for the
-   * LUT-profile fallback. Fires after the stream is running, off the connect
-   * path, and re-fires idempotently on every reconnect. The reply tells the
-   * client which mechanism the host actually achieved so the client's own
-   * tagging switch never runs ahead of reality.
+   * Those versions decode an SDR stream with the sRGB curve only after this
+   * route names "srgb", and that is the right curve for every SDR stream. The
+   * profile itself isn't used: making it the streamed display's default had
+   * color-managed Windows apps convert colors the Mac converts again.
    */
   void color_profile_apply(resp_https_t response, req_https_t request) {
-    nlohmann::json body;
-    try {
-      body = nlohmann::json::parse(request->content.string());
-    } catch (const std::exception &) {
-      send_json(response, SimpleWeb::StatusCode::client_error_bad_request, nlohmann::json {{"error", "malformed_body"}});
+    if (!config::video.caracal_color) {
+      send_json(response, SimpleWeb::StatusCode::client_error_conflict, nlohmann::json {{"error", "no_active_session"}});
       return;
     }
-    if (!body.is_object()) {
-      send_json(response, SimpleWeb::StatusCode::client_error_bad_request, nlohmann::json {{"error", "malformed_body"}});
-      return;
-    }
-
-    const auto mode = body.find("mode");
-    if (mode == body.end() || !mode->is_string()) {
+    const auto body = nlohmann::json::parse(request->content.string(), nullptr, false);
+    const auto mode = body.is_object() ? body.value("mode", nlohmann::json {}) : nlohmann::json {};
+    if (mode != "sdr" && mode != "hdr") {
       send_json(response, SimpleWeb::StatusCode::client_error_bad_request, nlohmann::json {{"error", "invalid_mode"}});
       return;
     }
-    const auto mode_name = mode->get<std::string>();
-    if (mode_name != "sdr" && mode_name != "hdr") {
-      send_json(response, SimpleWeb::StatusCode::client_error_bad_request, nlohmann::json {{"error", "invalid_mode"}});
-      return;
-    }
-
-    platf::color_mirror::apply_request_t apply;
-    apply.hdr_mode = mode_name == "hdr";
-
-    const auto matrix_shaper = body.find("profileIsMatrixShaper");
-    if (matrix_shaper != body.end()) {
-      if (!matrix_shaper->is_boolean()) {
-        send_json(response, SimpleWeb::StatusCode::client_error_bad_request, nlohmann::json {{"error", "malformed_body"}});
-        return;
-      }
-      apply.icc_is_matrix_shaper = matrix_shaper->get<bool>();
-    }
-
-    const auto icc = body.find("iccBase64");
-    if (icc != body.end()) {
-      if (!icc->is_string()) {
-        send_json(response, SimpleWeb::StatusCode::client_error_bad_request, nlohmann::json {{"error", "invalid_icc"}});
-        return;
-      }
-      const auto &encoded = icc->get_ref<const std::string &>();
-      if (encoded.size() > (COLOR_PROFILE_MAX_ICC_BYTES / 3) * 4 + 4) {
-        send_json(response, SimpleWeb::StatusCode::client_error_bad_request, nlohmann::json {{"error", "icc_too_large"}});
-        return;
-      }
-      auto decoded = decode_base64_strict(encoded);
-      if (!decoded || decoded->size() > COLOR_PROFILE_MAX_ICC_BYTES) {
-        send_json(response, SimpleWeb::StatusCode::client_error_bad_request, nlohmann::json {{"error", "invalid_icc"}});
-        return;
-      }
-      apply.icc = std::move(*decoded);
-    }
-
-    const auto name = body.find("profileName");
-    if (name != body.end()) {
-      if (!name->is_string()) {
-        send_json(response, SimpleWeb::StatusCode::client_error_bad_request, nlohmann::json {{"error", "malformed_body"}});
-        return;
-      }
-      apply.profile_name = name->get<std::string>().substr(0, 128);
-    }
-
-    const auto parametric = body.find("parametric");
-    if (parametric != body.end() && parametric->is_object()) {
-      auto read_xy = [&](const char *key, double (&out)[2]) {
-        const auto found = parametric->find(key);
-        if (found == parametric->end() || !found->is_array() || found->size() != 2) {
-          return false;
-        }
-        for (std::size_t i = 0; i < 2; ++i) {
-          const auto &v = (*found)[i];
-          if (!v.is_number()) {
-            return false;
-          }
-          out[i] = v.get<double>();
-          if (!(out[i] >= 0.0 && out[i] <= 1.0)) {
-            return false;
-          }
-        }
-        return true;
-      };
-
-      auto read_number = [&](const char *key, double &out, const double low, const double high) {
-        const auto found = parametric->find(key);
-        if (found == parametric->end()) {
-          return true;  // optional
-        }
-        if (!found->is_number()) {
-          return false;
-        }
-        out = std::clamp(found->get<double>(), low, high);
-        return true;
-      };
-
-      auto &p = apply.parametric;
-      bool ok = read_xy("redXY", p.red_xy) && read_xy("greenXY", p.green_xy) &&
-                read_xy("blueXY", p.blue_xy) && read_xy("whiteXY", p.white_xy);
-      if (ok) {
-        const auto transfer = parametric->find("transfer");
-        if (transfer != parametric->end() && transfer->is_string()) {
-          p.transfer = transfer->get<std::string>();
-        } else {
-          p.transfer = "srgb";
-        }
-        // The transfer vocabulary is closed on the host on purpose: an
-        // unknown curve name must not silently become some other curve.
-        if (p.transfer != "srgb" && p.transfer != "gamma" && p.transfer != "bt709") {
-          ok = false;
-        }
-      }
-      double sdr_white = 0.0;
-      ok = ok && read_number("gamma", p.gamma, 0.5, 5.0) &&
-           read_number("maxLuminanceNits", p.max_luminance_nits, 0.0, 10000.0) &&
-           read_number("minLuminanceNits", p.min_luminance_nits, 0.0, 10.0) &&
-           read_number("sdrWhiteNits", sdr_white, 0.0, 10000.0);
-      if (ok) {
-        p.sdr_white_nits = static_cast<int>(sdr_white);
-        p.valid = true;
-      } else {
-        send_json(response, SimpleWeb::StatusCode::client_error_bad_request, nlohmann::json {{"error", "invalid_parametric"}});
-        return;
-      }
-    }
-
-    if ((!apply.icc_is_matrix_shaper || apply.icc.empty()) && !apply.parametric.valid) {
-      send_json(response, SimpleWeb::StatusCode::client_error_bad_request, nlohmann::json {{"error", "no_usable_source"}});
-      return;
-    }
-
-    platf::color_mirror::apply_async(std::move(apply), [response](const platf::color_mirror::apply_reply_t &reply) {
-      nlohmann::json out {
-        {"applied", reply.applied},
-        {"mechanism", reply.mechanism},
-        {"slot", reply.slot},
-        {"source", reply.source},
-        {"hostDisplayMode", reply.host_display_mode},
-        {"profile", reply.profile},
-      };
-      if (reply.applied) {
-        send_json(response, SimpleWeb::StatusCode::success_ok, out);
-        return;
-      }
-      out["error"] = reply.error;
-      auto status = SimpleWeb::StatusCode::server_error_internal_server_error;
-      if (reply.error == "mode_conflict" || reply.error == "undo_outstanding" || reply.error == "no_active_session") {
-        status = SimpleWeb::StatusCode::client_error_conflict;
-      } else if (reply.error == "profile_unusable") {
-        status = SimpleWeb::StatusCode::client_error_bad_request;
-      }
-      send_json(response, status, out);
+    const bool hdr = mode == "hdr";
+    send_json(response, SimpleWeb::StatusCode::success_ok, nlohmann::json {
+      {"applied", true},
+      {"mechanism", hdr ? "pq" : "srgb"},
+      {"slot", hdr ? "extended" : "standard"},
+      {"source", "none"},
+      {"hostDisplayMode", "unknown"},
+      {"profile", ""},
     });
   }
 
@@ -3788,29 +3581,6 @@ namespace nvhttp {
     send_json(response, SimpleWeb::StatusCode::client_error_forbidden, nlohmann::json {{"error", "not_stream_owner"}});
   }
 
-  /**
-   * @brief Wrap the color-profile route with stream-owner authorization.
-   *
-   * Same shape as require_stream_owner/require_crate_owner below, keyed on
-   * Caracal Color's own session so that turning clipboard or Crate off does
-   * not take the color mirror with it, and vice versa. The session starts
-   * only when the host's caracal_color toggle is on, which is what makes an
-   * off switch read as 409 here rather than a distinct error.
-   */
-  template<class Handler>
-  auto require_color_owner(https_server_t &server, Handler handler) {
-    return require_paired_client(server, [handler = std::move(handler)](resp_https_t response, req_https_t request, const std::string &client_certificate) mutable {
-      if (!platf::color_mirror::session_active()) {
-        send_json(response, SimpleWeb::StatusCode::client_error_conflict, nlohmann::json {{"error", "no_active_session"}});
-        return;
-      }
-      if (!platf::color_mirror::owns_session(client_certificate)) {
-        refuse_not_stream_owner(response, request);
-        return;
-      }
-      handler(response, request);
-    });
-  }
 #endif
 
   /**
@@ -4297,7 +4067,7 @@ namespace nvhttp {
       clipboard_events(response, request);
     });
 #ifdef _WIN32
-    https_server.resource["^/color-profile/apply$"]["POST"] = require_color_owner(https_server, [](auto response, auto request) {
+    https_server.resource["^/color-profile/apply$"]["POST"] = require_paired_client(https_server, [](auto response, auto request, const auto &) {
       color_profile_apply(response, request);
     });
 #endif

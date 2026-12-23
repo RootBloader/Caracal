@@ -39,7 +39,7 @@
   #include "platform/windows/caracal_ui.h"
   #include "platform/windows/caracal_ui_ipc.h"
   #include "platform/windows/clipboard_host.h"
-  #include "platform/windows/color_profile_mirror.h"
+  #include "platform/windows/color_profile_recovery.h"
   #include "platform/windows/display_helper_integration.h"
   #include "platform/windows/sdr_white_level.h"
   #include "platform/windows/service_main.h"
@@ -368,11 +368,17 @@ int main(int argc, char *argv[]) {
   // what a fresh session reads as "previous".
   platf::sdr_white::restore_from_and_delete_undo_if_exists();
 
-  // Same contract for a color-profile association that outlived its process.
-  // When the display is not addressable yet (a virtual display before its
-  // first session), the record is kept and the next apply adopts it instead
-  // of capturing our own leftover as "previous".
-  platf::color_mirror::restore_from_and_delete_undo_if_exists();
+  // Windows opens HKEY_CURRENT_USER once per process, as whichever account
+  // touches it first, and keeps that handle. Running as SYSTEM, that's
+  // SYSTEM's hive, so a thread impersonating the signed-in user still read
+  // and wrote SYSTEM's per-user settings through it: mscms's per-user display
+  // color lists among them. With the cache off, each use follows the calling
+  // thread's token, and threads that don't impersonate see what they saw.
+  RegDisablePredefinedCache();
+
+  // A color profile an earlier version set and never took back. The signed-in
+  // user's list is behind the cache turned off above.
+  platf::color_profile_recovery::run_at_start();
 
   // Wait as long as possible to terminate Caracal.exe during logoff/shutdown
   SetProcessShutdownParameters(0x100, SHUTDOWN_NORETRY);
@@ -510,14 +516,6 @@ int main(int argc, char *argv[]) {
 #ifdef _WIN32
   // Terminate gracefully on Windows when console window is closed
   SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
-
-  // Windows opens HKEY_CURRENT_USER once per process, as whichever account
-  // touches it first, and keeps that handle. Running as SYSTEM, that's
-  // SYSTEM's hive, so a thread impersonating the signed-in user still read
-  // and wrote SYSTEM's per-user settings through it: mscms's per-user display
-  // color lists among them. With the cache off, each use follows the calling
-  // thread's token, and threads that don't impersonate see what they saw.
-  RegDisablePredefinedCache();
 #endif
 
   stream_commands::refresh();
@@ -708,9 +706,6 @@ int main(int argc, char *argv[]) {
   // joined it after the restore path had already been passed.
   if (platf::sdr_white::owning_undo()) {
     platf::sdr_white::restore_and_clear_undo();
-  }
-  if (platf::color_mirror::owning_undo()) {
-    platf::color_mirror::restore_and_clear_undo();
   }
 #endif
 

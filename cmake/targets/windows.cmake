@@ -228,6 +228,21 @@ target_link_libraries(caracal_test_audio
         ${PLATFORM_LIBRARIES})
 target_compile_options(caracal_test_audio PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
 
+# What the host does to a streamed display's color settings, with Windows' profile
+# lists replaced by a map.
+add_executable(caracal_test_display_color EXCLUDE_FROM_ALL
+        "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_color_profile_recovery.cpp")
+set_target_properties(caracal_test_display_color PROPERTIES CXX_STANDARD 23)
+target_include_directories(caracal_test_display_color PRIVATE
+        "${CMAKE_SOURCE_DIR}"
+        "${CARACAL_GTEST_SOURCE_DIR}/googletest/include")
+target_link_libraries(caracal_test_display_color
+        gtest
+        gtest_main
+        ${CMAKE_THREAD_LIBS_INIT}
+        ${PLATFORM_LIBRARIES})
+target_compile_options(caracal_test_display_color PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+
 add_custom_target(caracal_tests DEPENDS
         caracal_test_jumpstart
         caracal_test_legacy_pairing
@@ -236,6 +251,7 @@ add_custom_target(caracal_tests DEPENDS
         caracal_test_audio
         caracal_test_clipboard
         caracal_test_crate
+        caracal_test_display_color
         caracal_test_pipes)
 
 # Caracal: the native app is part of the product, so it builds with the

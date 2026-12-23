@@ -919,7 +919,7 @@ namespace config {
     0,  // minimum_fps_target (0 = framerate)
     true,  // wgc_pacing_smoothing
     true,  // wgc_constant_pacing
-    true  // caracal_color (Caracal Color: white pin + profile mirror)
+    true  // caracal_color (Caracal Color: SDR white pin)
   };
 
   /**

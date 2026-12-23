@@ -28,7 +28,7 @@ extern "C" {
 #include "config.h"
 #include "display_device.h"
 #include "display_helper_integration.h"
-#include "src/platform/windows/color_profile_mirror.h"
+#include "src/platform/windows/color_profile_recovery.h"
 #include "src/platform/windows/sdr_white_level.h"
 #include "src/platform/windows/steam_audio.h"
 #include "src/platform/windows/virtual_display_cleanup.h"
@@ -3025,11 +3025,6 @@ namespace stream {
         // has an SDR white level to write back to, when this runs.
         platf::sdr_white::restore_and_clear_undo();
 
-        // Same placement and the same reason: restoring a profile slot needs
-        // the streamed display to still be addressable. Unconditional so a
-        // toggle flipped off mid-session cannot strand an association.
-        platf::color_mirror::stop_session();
-
         // Whether the virtual display outlives the session is the whole
         // difference between a 5.0s stream start and a fast one: a display that
         // is still there on the next launch is found by
@@ -3136,13 +3131,9 @@ namespace stream {
         // number the streamed desktop's white is off by up to a factor of 12.
         // A no-op when the client sent nothing, which is every SDR stream.
         platf::sdr_white::apply_for_session(session.config.monitor.sdr_white_nits);
-        // Caracal Color's second half: the client may POST its display
-        // profile once streaming. Starting the session here is what arms the
-        // endpoint's owner check; with the toggle off the endpoint answers
-        // 409 and the host never touches a profile slot.
-        if (config::video.caracal_color) {
-          platf::color_mirror::start_session(session.client_cert);
-        }
+        // Earlier versions could leave their color profile on the streamed
+        // display, and a virtual display is only reachable during a stream.
+        platf::color_profile_recovery::run_for_session();
 #endif
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
         system_tray::update_tray_playing();

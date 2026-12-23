@@ -1096,39 +1096,6 @@ namespace statefile {
     }
   }
 
-  bool save_color_profile_undo(const color_profile_undo_t &undo) {
-    if (undo.monitor_device_path.empty() || undo.applied_profile.empty()) {
-      return false;
-    }
-    migrate_recent_state_keys();
-    const auto &path_str = caracal_state_path();
-    if (path_str.empty()) {
-      return false;
-    }
-
-    std::lock_guard<std::mutex> guard(state_mutex());
-    const fs::path path(path_str);
-
-    pt::ptree root;
-    if (load_tree_for_update(path, root) == json_load_result_e::failed) {
-      return false;
-    }
-
-    auto &root_node = ensure_root(root);
-    root_node.put("color_profile_undo.monitor_device_path", undo.monitor_device_path);
-    root_node.put("color_profile_undo.slot", undo.slot);
-    root_node.put("color_profile_undo.scope", undo.scope);
-    root_node.put("color_profile_undo.previous_profile", undo.previous_profile);
-    root_node.put("color_profile_undo.applied_profile", undo.applied_profile);
-    try {
-      write_tree(path, root);
-    } catch (const std::exception &e) {
-      BOOST_LOG(error) << "statefile: failed to write "sv << path.string() << ": "sv << e.what();
-      return false;
-    }
-    return true;
-  }
-
   std::optional<color_profile_undo_t> load_color_profile_undo() {
     migrate_recent_state_keys();
     const auto &path_str = caracal_state_path();

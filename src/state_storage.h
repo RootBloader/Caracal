@@ -134,13 +134,11 @@ namespace statefile {
   void clear_sdr_white_undo();
 
   /**
-   * @brief A display color-profile association Caracal Color has not put back.
+   * @brief A display color profile that Caracal 2.4.8 or earlier set and has not put back.
    *
-   * Same contract as sdr_white_undo_t: written before the association is
-   * touched, honoured at the next start if the session never restored it.
-   * `previous_profile` may legitimately be empty — most displays have no
-   * default profile in a slot until someone sets one — so validity is keyed
-   * on `applied_profile` instead.
+   * Nothing writes this record anymore. `previous_profile` may be empty, since
+   * most displays have no default profile until someone sets one, so validity
+   * is keyed on `applied_profile`.
    */
   struct color_profile_undo_t {
     std::string monitor_device_path;  ///< UTF-8 device path of the display.
@@ -153,13 +151,6 @@ namespace statefile {
     std::string previous_profile;  ///< The slot's default before us; empty when there was none.
     std::string applied_profile;  ///< The installed profile file name we associated.
   };
-
-  /**
-   * @brief Record a profile association in caracal_state.json before it is made.
-   * @param undo The record to persist.
-   * @return Whether the record is on disk; see save_sdr_white_undo.
-   */
-  bool save_color_profile_undo(const color_profile_undo_t &undo);
 
   /**
    * @brief Read back an association left by this or an earlier run.

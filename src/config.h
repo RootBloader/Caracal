@@ -252,7 +252,7 @@ namespace config {
     ///
     /// Read only from display_wgc.cpp, so a session that fell back to DXGI never consults it.
     bool wgc_constant_pacing;
-    bool caracal_color;  ///< Caracal Color master switch: honour the client's SDR reference white pin and its display color profile mirror. Off refuses both.
+    bool caracal_color;  ///< Caracal Color master switch: honour the client's SDR reference white pin.
   };
 
   /**
