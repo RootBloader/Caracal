@@ -843,21 +843,21 @@ namespace nvhttp {
   constexpr int MAX_SDR_WHITE_NITS = 480;
 
   /**
-   * @brief Read the client's SDR reference white from the launch query.
+   * @brief Read one of the client's Caracal Color levels from the launch query.
    *
-   * Only HDR streams carry this value. A missing, invalid or out-of-range
-   * value returns zero so the host can use its default.
+   * Only HDR streams carry them.
    *
    * The digits are checked before parsing because `util::from_view` does not
    * validate. Fed a non-numeric string it does character arithmetic and returns
-   * a confident, meaningless number rather than failing, and this value ends up
-   * changing a user-visible Windows setting.
+   * a confident, meaningless number rather than failing, and these values end up
+   * changing what Windows shows.
    *
    * @param args The launch query arguments.
+   * @param name The argument to read.
    * @param enable_hdr Whether this session requested HDR.
    * @return The requested level in nits, or 0 when there is nothing to honour.
    */
-  int parse_sdr_white_nits(const args_t &args, bool enable_hdr) {
+  int parse_nits(const args_t &args, const char *name, bool enable_hdr) {
     if (!enable_hdr) {
       return 0;
     }
@@ -867,21 +867,16 @@ namespace nvhttp {
       return 0;
     }
 
-    const std::string raw = get_arg(args, "caracalSdrWhiteNits", "0");
+    const std::string raw = get_arg(args, name, "0");
     if (raw.empty() || raw.find_first_not_of("0123456789") != std::string::npos) {
-      if (!raw.empty() && raw != "0") {
-        BOOST_LOG(warning) << "Ignoring non-numeric caracalSdrWhiteNits: "sv << raw;
+      if (!raw.empty()) {
+        BOOST_LOG(warning) << "Ignoring non-numeric "sv << name << ": "sv << raw;
       }
       return 0;
     }
 
-    const auto parsed = util::from_view(raw);
-    if (parsed <= 0) {
-      return 0;
-    }
-
-    const int nits = static_cast<int>(std::min<std::int64_t>(parsed, MAX_SDR_WHITE_NITS));
-    return std::max(nits, MIN_SDR_WHITE_NITS);
+    // 10,000 nits is as far as PQ goes.
+    return static_cast<int>(std::clamp<std::int64_t>(util::from_view(raw), 0, 10000));
   }
 
   /**
@@ -924,7 +919,10 @@ namespace nvhttp {
     launch_session->continuous_audio = util::from_view(get_arg(args, "continuousAudio", "0"));
     launch_session->gcmap = (int) util::from_view(get_arg(args, "gcmap", "0"));
     launch_session->enable_hdr = util::from_view(get_arg(args, "hdrMode", "0"));
-    launch_session->sdr_white_nits = parse_sdr_white_nits(args, launch_session->enable_hdr);
+    if (const int nits = parse_nits(args, "caracalSdrWhiteNits", launch_session->enable_hdr); nits > 0) {
+      launch_session->sdr_white_nits = std::clamp(nits, MIN_SDR_WHITE_NITS, MAX_SDR_WHITE_NITS);
+    }
+    launch_session->hdr_peak_nits = parse_nits(args, "caracalHdrPeakNits", launch_session->enable_hdr);
 
     // Encrypted RTSP is enabled with client reported corever >= 1
     auto corever = util::from_view(get_arg(args, "corever", "0"));
@@ -1275,7 +1273,8 @@ namespace nvhttp {
       refresh_multiplier,
       virtual_display_hdr_requested,
       false,
-      false
+      false,
+      static_cast<uint32_t>(launch_session.hdr_peak_nits)
     );
 
     if (!display_info) {
@@ -1325,6 +1324,7 @@ namespace nvhttp {
     recovery_params.framegen_refresh_active = framegen_refresh_active;
     recovery_params.framegen_refresh_multiplier = refresh_multiplier;
     recovery_params.hdr_requested = virtual_display_hdr_requested;
+    recovery_params.hdr_peak_nits = static_cast<uint32_t>(launch_session.hdr_peak_nits);
     recovery_params.client_uid = virtual_display_stable_id;
     recovery_params.client_name = client_label;
     recovery_params.display_name = display_info->display_name;

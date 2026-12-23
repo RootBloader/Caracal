@@ -16,6 +16,7 @@ itself are in its own history.
 - The Steam Streaming Speakers no longer stay disabled after Caracal moves the default device off them at its start. Caracal disables them for a moment to do that. If Windows refuses to enable them again, or Caracal stops in between, it tries again at its next start.
 - Caracal Color no longer applies the Mac display's colour profile to the streamed display. It made colour-managed apps shift their colours: on a P3 Mac, pure red in Edge left the PC as EA3323. In HDR, Windows ignored it.
 - A colour profile that an earlier version left on a display is removed the next time that display is streamed. Those versions forgot about it if the display was disconnected when the stream ended.
+- With Caracal Color on, a new virtual display reports the Mac display's HDR peak, between 400 and 2000 nits. It always reported 1000, so on a dimmer display the brightest highlights were cut off. Apps that follow the reported peak, such as Edge, now fit them under it.
 
 ## [2.4.8] - 2026-12-22
 

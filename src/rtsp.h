@@ -56,6 +56,9 @@ namespace rtsp_stream {
     // desktop white lands anywhere from 0.4x to 4.8x off. Zero means the client
     // sent none and every consumer keeps its own default.
     int sdr_white_nits = 0;  ///< Client SDR white level in nits; 0 when not supplied.
+    // The brightest level the client's display can show. The virtual display
+    // reports it, so HDR apps fit their highlights under it.
+    int hdr_peak_nits = 0;  ///< Client display peak in nits; 0 when not supplied.
     // Resolved global/per-client preference for Main10 SDR when the client requests SDR.
     bool prefer_sdr_10bit = false;  ///< Whether Main10 encoding is preferred for SDR streams.
     // Explicit HDR-off override. Unlike prefer_sdr_10bit, this does not request Main10.
