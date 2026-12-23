@@ -31,6 +31,7 @@
 #include <synchapi.h>
 
 // local includes
+#include "audio_timing.h"
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
@@ -777,10 +778,12 @@ namespace platf::audio {
       // Refill the sample buffer if needed
       while (sample_buf_pos - std::begin(sample_buf) < sample_size) {
         auto capture_result = _fill_buffer();
-        if (capture_result == capture_e::timeout && continuous_audio) {
-          // Write silence to sample_buf
-          std::fill_n(sample_buf_pos, sample_size, 0.0f);
-          sample_buf_pos += sample_size;
+        if (capture_result == capture_e::timeout && silence_clock) {
+          // Write the silence that is due, which is none while audio is only late
+          const auto room = (std::uint32_t) ((std::end(sample_buf) - sample_buf_pos) / channels);
+          const auto silence = (std::size_t) silence_clock->take(queue_read_at, room) * channels;
+          std::fill_n(sample_buf_pos, silence, 0.0f);
+          sample_buf_pos += silence;
         } else if (capture_result != capture_e::ok) {
           return capture_result;
         }
@@ -868,8 +871,7 @@ namespace platf::audio {
       if (FAILED(audio_client->GetDevicePeriod(&default_latency, nullptr)) || default_latency <= 0) {
         default_latency = 100000;
       }
-      default_latency_ms = default_latency / 1000;
-      continuous_audio = continuous;
+      default_latency_ms = device_period_ms(default_latency);
 
       std::uint32_t frames;
       status = audio_client->GetBufferSize(&frames);
@@ -877,6 +879,10 @@ namespace platf::audio {
         BOOST_LOG(error) << "Couldn't acquire the number of audio frames [0x"sv << util::hex(status).to_string_view() << ']';
 
         return -1;
+      }
+
+      if (continuous) {
+        silence_clock.emplace(sample_rate, default_latency, frames, std::chrono::steady_clock::now());
       }
 
       // *2 --> needs to fit double
@@ -958,14 +964,18 @@ namespace platf::audio {
       status = WaitForSingleObjectEx(audio_event.get(), default_latency_ms, FALSE);
       switch (status) {
         case WAIT_OBJECT_0:
-          break;
         case WAIT_TIMEOUT:
-          return capture_e::timeout;
+          // A late event doesn't mean an empty queue, so look for packets either way.
+          break;
         default:
           BOOST_LOG(error) << "Couldn't wait for audio event: [0x"sv << util::hex(status).to_string_view() << ']';
           return capture_e::error;
       }
 
+      // Read before the queue is. See silence_clock_t.
+      queue_read_at = std::chrono::steady_clock::now();
+
+      bool captured = false;
       std::uint32_t packet_size {};
       for (
         status = audio_capture->GetNextPacketSize(&packet_size);
@@ -1015,6 +1025,7 @@ namespace platf::audio {
         }
 
         sample_buf_pos += n;
+        captured = true;
 
         audio_capture->ReleaseBuffer(block_aligned.audio_sample_size);
       }
@@ -1027,6 +1038,12 @@ namespace platf::audio {
         return capture_e::error;
       }
 
+      if (!captured) {
+        return capture_e::timeout;
+      }
+      if (silence_clock) {
+        silence_clock->captured(queue_read_at);
+      }
       return capture_e::ok;
     }
 
@@ -1041,12 +1058,13 @@ namespace platf::audio {
     audio_notification_t endpt_notification;  ///< Endpoint notification callback registered with Windows.
     std::optional<std::function<void()>> default_endpt_changed_cb;  ///< Callback invoked when the default endpoint changes.
 
-    REFERENCE_TIME default_latency_ms;  ///< WASAPI default device period used as capture latency.
+    DWORD default_latency_ms;  ///< WASAPI default device period, the longest wait for a packet.
 
     util::buffer_t<float> sample_buf;  ///< Floating-point sample buffer filled from WASAPI packets.
     float *sample_buf_pos;  ///< Current write position in `sample_buf`.
     int channels;  ///< Number of channels in the capture format.
-    bool continuous_audio;  ///< Whether audio packets continue during silence.
+    std::optional<silence_clock_t> silence_clock;  ///< Set when audio packets continue during silence.
+    silence_clock_t::time_point queue_read_at;  ///< When `_fill_buffer` last looked for packets.
 
     HANDLE mmcss_task_handle = nullptr;  ///< MMCSS task handle for the audio capture thread.
   };

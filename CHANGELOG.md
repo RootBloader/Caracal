@@ -6,6 +6,7 @@ itself are in its own history.
 ## [Unreleased]
 
 - Normal quality 7.1 audio plays the subwoofer and both side channels through the correct speakers. The three were swapped with each other.
+- Continuous audio sends silence at normal speed while nothing plays. It sent one packet every 100 ms.
 
 ## [2.4.8] - 2026-12-22
 

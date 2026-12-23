@@ -209,7 +209,8 @@ target_compile_options(caracal_test_pipes PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
 # Audio rules that can be decided without a device or a stream. The WASAPI code
 # around them can't run here, so whatever it has to get right is kept apart from it.
 add_executable(caracal_test_audio EXCLUDE_FROM_ALL
-        "${CMAKE_SOURCE_DIR}/tests/unit/test_audio_mapping.cpp")
+        "${CMAKE_SOURCE_DIR}/tests/unit/test_audio_mapping.cpp"
+        "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_audio_timing.cpp")
 set_target_properties(caracal_test_audio PROPERTIES CXX_STANDARD 23)
 target_include_directories(caracal_test_audio PRIVATE
         "${CMAKE_SOURCE_DIR}"
