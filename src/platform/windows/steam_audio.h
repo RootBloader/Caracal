@@ -121,12 +121,14 @@ namespace platf::steam_audio {
      * a bounded queue and the caller returns. A queue that is already full
      * drops the oldest packet, because a microphone that is behind is worse
      * than one that skipped, and the alternative is stalling the socket
-     * thread that also serves video.
+     * thread that also serves video. Packets are discarded while the device
+     * isn't open.
      *
      * @param opus Encoded packet.
      * @param length Packet length in bytes.
+     * @return `true` when the packet was queued for playback.
      */
-    virtual void submit(const std::uint8_t *opus, std::size_t length) = 0;
+    virtual bool submit(const std::uint8_t *opus, std::size_t length) = 0;
 
     /**
      * @brief Stop playing and return the session's playback totals.
@@ -139,11 +141,13 @@ namespace platf::steam_audio {
   };
 
   /**
-   * @brief Open the Streaming Microphone's render endpoint and start playing
-   *        into it.
+   * @brief Start playing into the Streaming Microphone's render endpoint.
+   *
+   * Returns before the device is open. The sink opens it on its own thread, reopens
+   * it a bounded number of times when it fails, and logs whether it plays.
    *
    * @param error Set to a plain-English reason when the return value is null.
-   * @return The sink, or null when the device is missing or would not open.
+   * @return The sink, or null when its thread could not be created.
    */
   std::unique_ptr<mic_sink_t> open_microphone_sink(std::string &error);
 

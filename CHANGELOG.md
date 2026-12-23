@@ -7,6 +7,8 @@ itself are in its own history.
 
 - Normal quality 7.1 audio plays the subwoofer and both side channels through the correct speakers. The three were swapped with each other.
 - Continuous audio sends silence at normal speed while nothing plays. It sent one packet every 100 ms.
+- The client microphone reopens the Steam Streaming Microphone when Windows takes it away during a stream. It used to stay silent until the next stream. If five attempts over about eight seconds fail, the microphone stays off until then.
+- Opening the client microphone no longer delays the start of a stream's audio.
 
 ## [2.4.8] - 2026-12-22
 
