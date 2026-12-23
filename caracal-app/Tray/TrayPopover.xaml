@@ -1,0 +1,77 @@
+<Window x:Class="Caracal.App.Tray.TrayPopover"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Caracal menu"
+        Width="244" SizeToContent="Height"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize"
+        WindowStartupLocation="Manual"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="Grayscale"
+        FontFamily="{StaticResource AppFont}"
+        Deactivated="TrayPopover_Deactivated"
+        PreviewKeyDown="TrayPopover_PreviewKeyDown">
+
+    <!--
+      The mockup's tray popover: Pair a Device, Open Caracal, a host status
+      readout, Quit.
+
+      The two TextOptions above repeat what MainWindow sets, and have to. A
+      Window is a tree root, so it inherits nothing from the other Window, and
+      an implicit Style keyed on Window would not reach either of them because
+      WPF implicit styles do not apply to subclasses. Ideal formatting plus a
+      stated Grayscale rendering mode is the pair; the reasoning is written out
+      once, at the top of MainWindow.xaml.
+
+      The window is 12px wider and taller than the card on every side, because
+      the card draws its own shadow and a shadow with no room to fall is a
+      hairline. The code positions the window flush against the work area, so
+      that margin is also the visual gap from the screen edge.
+
+      Height follows the content rather than being pinned: the status line
+      wraps, and a fixed height either clipped it or left a gap under it. The
+      code reads ActualHeight after the first layout pass and places the window
+      from that, so there is still no resize-after-paint flicker.
+    -->
+    <Border x:Name="Card" CornerRadius="10" Background="{StaticResource CardBrush}"
+            BorderBrush="{StaticResource ControlBorderBrush}" BorderThickness="1"
+            Padding="4" Margin="12,10,12,16" Opacity="0">
+        <Border.RenderTransform>
+            <TranslateTransform x:Name="Slide"/>
+        </Border.RenderTransform>
+        <Border.Effect>
+            <DropShadowEffect Direction="270" ShadowDepth="6" BlurRadius="22" Color="#1E1432" Opacity="0.30"/>
+        </Border.Effect>
+        <StackPanel>
+            <Button x:Name="PairRow" Content="Pair a Device"
+                    Style="{StaticResource TrayRow}" Click="PairRow_Click"/>
+
+            <Button x:Name="OpenRow" Content="Open Caracal"
+                    Style="{StaticResource TrayRow}" Click="OpenRow_Click"/>
+
+            <Border BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,1,0,0" Margin="8,3"/>
+
+            <Grid Margin="12,6,12,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Ellipse x:Name="StatusDot" Grid.Column="0" Width="7" Height="7"
+                         Fill="{StaticResource Label3Brush}"
+                         VerticalAlignment="Center" Margin="0,0,7,0"/>
+                <TextBlock x:Name="StatusText" Grid.Column="1" Text="Checking the host..."
+                           Style="{StaticResource SubheadText}" FontSize="12.5"
+                           TextWrapping="Wrap"/>
+            </Grid>
+
+            <Border BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,1,0,0" Margin="8,3"/>
+
+            <Button x:Name="RestartRow" Content="Restart Caracal"
+                    Style="{StaticResource TrayRow}" Click="RestartRow_Click"/>
+
+            <Button x:Name="QuitRow" Content="Quit Caracal"
+                    Style="{StaticResource TrayRow}" Click="QuitRow_Click"/>
+        </StackPanel>
+    </Border>
+</Window>

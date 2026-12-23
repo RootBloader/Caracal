@@ -1,0 +1,104 @@
+# Prerequisites
+*.d
+
+# Compiled Object files
+*.slo
+*.lo
+*.o
+*.obj
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# Compiled Dynamic libraries
+*.so
+*.dylib
+*.dll
+
+# Fortran module files
+*.mod
+*.smod
+
+# Compiled Static libraries
+*.lai
+*.la
+*.a
+*.lib
+
+# Executables
+*.exe
+*.out
+*.app
+
+# build directories
+build/
+cmake-*/
+docs/doxyconfig*
+
+# npm
+node_modules/
+
+# Translations
+*.mo
+*.pot
+
+# Python
+*.egg-info/
+*.pyc
+.venv/
+venv/
+
+# Third-party virtual display driver payload, vendored deliberately: same
+# catalog, same interface GUID, same driver identity libvirtualdisplay
+# publishes, which is what lets Caracal and Sunshine share one driver instead
+# of fighting over two. It was excluded wholesale because upstream's blanket
+# *.dll and *.exe rules above would have stripped the binaries and left a
+# driver that cannot install; re-include them explicitly instead, so a fresh
+# clone builds an installer that carries the driver.
+!src_assets/windows/drivers/**/*.dll
+!src_assets/windows/drivers/**/*.exe
+
+# .NET build output
+caracal-app/bin/
+caracal-app/obj/
+caracal-installer/bin/
+caracal-installer/obj/
+caracal-installer-tests/bin/
+caracal-installer-tests/obj/
+
+# Build and test logs
+build-log.txt
+
+# Visual Studio
+.vs/
+*.user
+
+# Folder files, logs and local tools
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+.idea/
+.vscode/
+.claude/
+.codex/
+AGENTS.md
+CLAUDE.md
+
+# Passwords, keys and signing files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.cer
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+
+# The virtual display driver ships its public certificate.
+!src_assets/windows/drivers/**/*.cer

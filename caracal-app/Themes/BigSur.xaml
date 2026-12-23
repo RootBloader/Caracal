@@ -1,0 +1,649 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Palette: mockup CSS custom properties, spec section 10 -->
+    <SolidColorBrush x:Key="LabelBrush" Color="#FF1D1D1F"/>
+    <SolidColorBrush x:Key="Label2Brush" Color="#FF6E6E73"/>
+    <SolidColorBrush x:Key="Label3Brush" Color="#FF8A8A8E"/>
+    <SolidColorBrush x:Key="BlueBrush" Color="#FF0A84FF"/>
+    <SolidColorBrush x:Key="BluePressBrush" Color="#FF0060DF"/>
+    <SolidColorBrush x:Key="GreenBrush" Color="#FF34C759"/>
+    <SolidColorBrush x:Key="CardBrush" Color="#FFFFFFFF"/>
+    <SolidColorBrush x:Key="ContentBgBrush" Color="#FFECECF0"/>
+    <!-- rgba(0,0,0,0.08) -->
+    <SolidColorBrush x:Key="HairlineBrush" Color="#14000000"/>
+    <!-- rgba(255,255,255,0.72) over the content bg; nothing scrolls behind the titlebar, so a flat translucent fill matches the blended mockup color -->
+    <SolidColorBrush x:Key="TitlebarBgBrush" Color="#B8FFFFFF"/>
+    <!-- chip: #1e7a34 on rgba(52,199,89,0.16) -->
+    <SolidColorBrush x:Key="ChipGreenTextBrush" Color="#FF1E7A34"/>
+    <SolidColorBrush x:Key="ChipGreenBgBrush" Color="#2934C759"/>
+    <!-- switch track off: rgba(120,120,128,0.28) -->
+    <SolidColorBrush x:Key="SwitchOffBrush" Color="#47787880"/>
+    <!-- control borders: rgba(0,0,0,0.14) and rgba(0,0,0,0.20) -->
+    <SolidColorBrush x:Key="ControlBorderBrush" Color="#24000000"/>
+    <SolidColorBrush x:Key="FieldBorderBrush" Color="#33000000"/>
+    <!-- error red, macOS system red -->
+    <SolidColorBrush x:Key="RedBrush" Color="#FFFF3B30"/>
+    <!-- warning amber background for banners -->
+    <SolidColorBrush x:Key="BannerBgBrush" Color="#29FEBC2E"/>
+    <SolidColorBrush x:Key="BannerTextBrush" Color="#FF7A5B00"/>
+
+    <!-- Segoe UI Variable is the Windows stand-in for the mockup's SF Pro stack -->
+    <FontFamily x:Key="AppFont">Segoe UI Variable Text, Segoe UI</FontFamily>
+    <FontFamily x:Key="AppFontDisplay">Segoe UI Variable Display, Segoe UI</FontFamily>
+
+    <!-- Compact grouped-form typography. The old values were paired with rows
+         that rendered 60 DIPs tall; these sizes keep a two-line row readable at
+         the 40-DIP baseline used by the main form. -->
+    <Style x:Key="WindowTitleText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="{StaticResource LabelBrush}"/>
+    </Style>
+
+    <Style x:Key="HeadlineIdleText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource AppFontDisplay}"/>
+        <Setter Property="FontSize" Value="16"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="{StaticResource LabelBrush}"/>
+    </Style>
+
+    <!-- Compact headline once the settings page is up (mockup .win.open .status).
+         AppFont, not AppFontDisplay. Segoe UI Variable's optical sizes are the
+         stand-in for SF Text and SF Display, and both stacks draw the line in
+         the same place: Text up to the high twenties, Display above it. At 17
+         this was using the Display cut a full optical size below its range,
+         which is the same mistake as setting SF Pro Display on a body line. -->
+    <Style x:Key="HeadlineCompactText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="{StaticResource LabelBrush}"/>
+    </Style>
+
+    <Style x:Key="SubheadText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="10.5"/>
+        <Setter Property="Foreground" Value="{StaticResource Label2Brush}"/>
+    </Style>
+
+    <Style x:Key="FactLabelText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="Foreground" Value="{StaticResource LabelBrush}"/>
+    </Style>
+
+    <Style x:Key="FactValueText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="Foreground" Value="{StaticResource Label2Brush}"/>
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
+    </Style>
+
+    <Style x:Key="SectionHeaderText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="9"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="{StaticResource Label3Brush}"/>
+    </Style>
+
+    <Style x:Key="RowDescText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="9"/>
+        <Setter Property="Foreground" Value="{StaticResource Label3Brush}"/>
+    </Style>
+
+    <Style x:Key="ChipText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="9"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="{StaticResource ChipGreenTextBrush}"/>
+    </Style>
+
+    <!-- Primary button: gradient #2b95ff to #0a84ff, radius 9, pressed solid #0060df -->
+    <Style x:Key="PrimaryButton" TargetType="Button">
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="10.5"/>
+        <Setter Property="FontWeight" Value="Medium"/>
+        <Setter Property="Foreground" Value="White"/>
+        <Setter Property="Padding" Value="14,5"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid>
+                        <Border x:Name="Bg" CornerRadius="9">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="#FF2B95FF" Offset="0"/>
+                                    <GradientStop Color="#FF0A84FF" Offset="1"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <Border.Effect>
+                                <DropShadowEffect Direction="270" ShadowDepth="1" BlurRadius="2" Color="#0A5AC8" Opacity="0.35"/>
+                            </Border.Effect>
+                        </Border>
+                        <!-- Pressed state, faded over the gradient rather than
+                             swapped for it, for the reason in the motion note
+                             below: an inline brush is frozen. Same 40ms down and
+                             140ms up as SecondaryButton, so the two respond to a
+                             press identically. -->
+                        <Border x:Name="Press" CornerRadius="9"
+                                Background="{StaticResource BluePressBrush}" Opacity="0"/>
+                        <Border CornerRadius="9" BorderThickness="0,1,0,0" BorderBrush="#40FFFFFF">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Trigger.EnterActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Press"
+                                                         Storyboard.TargetProperty="Opacity"
+                                                         To="1" Duration="0:0:0.04"/>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.EnterActions>
+                            <Trigger.ExitActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Press"
+                                                         Storyboard.TargetProperty="Opacity"
+                                                         To="0" Duration="0:0:0.14">
+                                            <DoubleAnimation.EasingFunction>
+                                                <CubicEase EasingMode="EaseOut"/>
+                                            </DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.ExitActions>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.45"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!--
+      Motion convention for this file:
+
+        entering    150ms, CubicEase EaseOut
+        moving      180ms, CubicEase EaseInOut
+        leaving     110ms, CubicEase EaseIn
+        press down   40ms, no easing (a press must feel immediate)
+        press up    140ms, CubicEase EaseOut
+
+      Nothing here animates a colour or a brush. A brush declared inline in a
+      ControlTemplate is frozen, and animating a frozen Freezable throws at
+      runtime rather than at build time. Where a fill has to change, a second
+      element carrying the new fill is stacked on top and its Opacity is
+      animated instead. Opacity and RenderTransform are also the two things WPF
+      composites without re-running layout, which is what keeps this smooth on
+      a machine whose real job is encoding video.
+    -->
+
+    <!-- Secondary button: mockup .btn.sec, blue text on 10% blue -->
+    <Style x:Key="SecondaryButton" TargetType="Button">
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="10.5"/>
+        <Setter Property="FontWeight" Value="Medium"/>
+        <Setter Property="Foreground" Value="{StaticResource BlueBrush}"/>
+        <Setter Property="Padding" Value="11,4"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid>
+                        <Border CornerRadius="9" Background="#1A0A84FF"/>
+                        <!-- Pressed state. A second 10% blue over the first
+                             lands within a percent of the mockup's 20%, and
+                             fading it is cheaper than swapping a brush. -->
+                        <Border x:Name="Press" CornerRadius="9" Background="#1A0A84FF" Opacity="0"/>
+                        <ContentPresenter Margin="{TemplateBinding Padding}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Trigger.EnterActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Press"
+                                                         Storyboard.TargetProperty="Opacity"
+                                                         To="1" Duration="0:0:0.04"/>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.EnterActions>
+                            <Trigger.ExitActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Press"
+                                                         Storyboard.TargetProperty="Opacity"
+                                                         To="0" Duration="0:0:0.14">
+                                            <DoubleAnimation.EasingFunction>
+                                                <CubicEase EasingMode="EaseOut"/>
+                                            </DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.ExitActions>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.45"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Compact switch for grouped rows. The property trigger establishes the
+         initial position without motion. AnimatedSwitch moves KnobSlide and
+         TrackOn only for changes made after the template has loaded. -->
+    <Style x:Key="MacSwitch" TargetType="ToggleButton">
+        <Setter Property="Width" Value="36"/>
+        <Setter Property="Height" Value="22"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Grid>
+                        <Border CornerRadius="11" Background="{StaticResource SwitchOffBrush}"/>
+                        <Border x:Name="TrackOn" CornerRadius="11" Background="{StaticResource GreenBrush}" Opacity="0"/>
+                        <Ellipse x:Name="Knob" Width="18" Height="18" Fill="White"
+                                 HorizontalAlignment="Left" VerticalAlignment="Center" Margin="2,0">
+                            <Ellipse.RenderTransform>
+                                <TranslateTransform x:Name="KnobSlide"/>
+                            </Ellipse.RenderTransform>
+                            <Ellipse.Effect>
+                                <DropShadowEffect Direction="270" ShadowDepth="1" BlurRadius="3" Color="#000000" Opacity="0.25"/>
+                            </Ellipse.Effect>
+                        </Ellipse>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
+                            <Setter TargetName="TrackOn" Property="Opacity" Value="1"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.45"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Slightly wider switch used by the Advanced control in the title bar. -->
+    <Style x:Key="GlassSwitch" TargetType="ToggleButton" BasedOn="{StaticResource MacSwitch}">
+        <Setter Property="Width" Value="Auto"/>
+        <Setter Property="Height" Value="25"/>
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="9"/>
+        <Setter Property="Foreground" Value="{StaticResource Label3Brush}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border Background="Transparent" CornerRadius="12" Padding="4,1">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <ContentPresenter Margin="0,0,6,0" VerticalAlignment="Center"/>
+                            <Grid Width="38" Height="23">
+                                <Border CornerRadius="11.5" Background="{StaticResource SwitchOffBrush}"/>
+                                <Border x:Name="TrackOn" CornerRadius="11.5" Background="{StaticResource GreenBrush}" Opacity="0"/>
+                                <Ellipse x:Name="Knob" Width="19" Height="19" Fill="White"
+                                         HorizontalAlignment="Left" VerticalAlignment="Center" Margin="2,0">
+                                    <Ellipse.RenderTransform>
+                                        <TranslateTransform x:Name="KnobSlide"/>
+                                    </Ellipse.RenderTransform>
+                                    <Ellipse.Effect>
+                                        <DropShadowEffect Direction="270" ShadowDepth="2" BlurRadius="5" Color="#000000" Opacity="0.25"/>
+                                    </Ellipse.Effect>
+                                </Ellipse>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
+                            <Setter TargetName="TrackOn" Property="Opacity" Value="1"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- macOS text field, mockup .tf -->
+    <Style x:Key="MacField" TargetType="TextBox">
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="10.5"/>
+        <Setter Property="Foreground" Value="{StaticResource LabelBrush}"/>
+        <Setter Property="Background" Value="White"/>
+        <Setter Property="BorderBrush" Value="{StaticResource FieldBorderBrush}"/>
+        <Setter Property="TextAlignment" Value="Right"/>
+        <Setter Property="MinWidth" Value="56"/>
+        <Setter Property="Padding" Value="6,2"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Border x:Name="Bg" CornerRadius="5"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+                        <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
+                                      VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Bg" Property="BorderBrush" Value="{StaticResource BlueBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.45"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- A paired device's name, edited where it is shown. Plain text until
+         the pointer is over it, a field once it has focus, so the list reads
+         as a list and a rename needs no separate mode. The negative margin
+         lines the text up with the detail line under it. -->
+    <Style x:Key="DeviceNameField" TargetType="TextBox">
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="Foreground" Value="{StaticResource LabelBrush}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="Padding" Value="3,1"/>
+        <Setter Property="Margin" Value="-4,0,0,0"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Border x:Name="Bg" CornerRadius="4"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+                        <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
+                                      VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bg" Property="BorderBrush" Value="{StaticResource FieldBorderBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Bg" Property="Background" Value="White"/>
+                            <Setter TargetName="Bg" Property="BorderBrush" Value="{StaticResource BlueBrush}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- A small round button holding a drawn glyph, such as a device row's
+         remove cross. -->
+    <Style x:Key="IconButton" TargetType="Button">
+        <Setter Property="Width" Value="22"/>
+        <Setter Property="Height" Value="22"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bg" CornerRadius="11" Background="Transparent">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bg" Property="Background" Value="#14000000"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bg" Property="Background" Value="#24000000"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- A whole card row that opens or closes what is under it. No fill of
+         its own: the row is the card, and the chevron says what a click does. -->
+    <Style x:Key="DisclosureRow" TargetType="Button">
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border Background="Transparent">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- macOS popup menu items -->
+    <Style x:Key="MacPopupItem" TargetType="ComboBoxItem">
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="10.5"/>
+        <Setter Property="Foreground" Value="{StaticResource LabelBrush}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ComboBoxItem">
+                    <Border x:Name="Bg" CornerRadius="5" Padding="7,2" Margin="0,1">
+                        <ContentPresenter/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsHighlighted" Value="True">
+                            <Setter TargetName="Bg" Property="Background" Value="{StaticResource BlueBrush}"/>
+                            <Setter Property="Foreground" Value="White"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- macOS popup control, mockup .popup: white gradient, radius 7, blue chevron box -->
+    <Style x:Key="MacPopup" TargetType="ComboBox">
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="10.5"/>
+        <Setter Property="Foreground" Value="{StaticResource LabelBrush}"/>
+        <Setter Property="ItemContainerStyle" Value="{StaticResource MacPopupItem}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ComboBox">
+                    <Grid>
+                        <ToggleButton Focusable="False" ClickMode="Press"
+                                      IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border CornerRadius="7" BorderBrush="{StaticResource ControlBorderBrush}" BorderThickness="1">
+                                        <Border.Background>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                <GradientStop Color="#FFFFFFFF" Offset="0"/>
+                                                <GradientStop Color="#FFFAFAFA" Offset="1"/>
+                                            </LinearGradientBrush>
+                                        </Border.Background>
+                                        <Border CornerRadius="4" Width="15" Height="15" Background="{StaticResource BlueBrush}"
+                                                HorizontalAlignment="Right" Margin="0,0,5,0">
+                                            <Path Data="M 0,0 L 4,4 L 8,0" Stroke="White" StrokeThickness="1.6"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                  Width="8" Height="4" Stretch="Uniform"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                    </Border>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                        <ContentPresenter Content="{TemplateBinding SelectionBoxItem}"
+                                          ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                          Margin="8,3,24,3" VerticalAlignment="Center"
+                                          IsHitTestVisible="False"/>
+                        <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom"
+                               AllowsTransparency="True" PopupAnimation="Fade" StaysOpen="False">
+                            <Border Background="White" CornerRadius="8" Padding="4" Margin="8"
+                                    BorderBrush="{StaticResource ControlBorderBrush}" BorderThickness="1"
+                                    MinWidth="{TemplateBinding ActualWidth}">
+                                <Border.Effect>
+                                    <DropShadowEffect Direction="270" ShadowDepth="4" BlurRadius="16" Color="#1E1432" Opacity="0.25"/>
+                                </Border.Effect>
+                                <ScrollViewer MaxHeight="280" VerticalScrollBarVisibility="Auto">
+                                    <ItemsPresenter/>
+                                </ScrollViewer>
+                            </Border>
+                        </Popup>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.45"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- One segment of a segmented control (enums with 3 or fewer values) -->
+    <Style x:Key="SegmentButton" TargetType="ToggleButton">
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="10"/>
+        <Setter Property="Foreground" Value="{StaticResource LabelBrush}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Padding" Value="8,2"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Bg" CornerRadius="6" Background="Transparent" Margin="1">
+                        <ContentPresenter Margin="{TemplateBinding Padding}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Bg" Property="Background" Value="White"/>
+                            <Setter TargetName="Bg" Property="Effect">
+                                <Setter.Value>
+                                    <DropShadowEffect Direction="270" ShadowDepth="1" BlurRadius="3" Color="#000000" Opacity="0.18"/>
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Tray popover row: full-width, macOS menu-item hover (blue fill, white text) -->
+    <Style x:Key="TrayRow" TargetType="Button">
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Foreground" Value="{StaticResource LabelBrush}"/>
+        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+        <Setter Property="Padding" Value="12,7"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bg" CornerRadius="6" Background="Transparent">
+                        <ContentPresenter Margin="{TemplateBinding Padding}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bg" Property="Background" Value="{StaticResource BlueBrush}"/>
+                            <Setter Property="Foreground" Value="White"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Scrollbar, Fluent-shaped: a 3px rounded rail that thickens to 6px while
+         the pointer is over the bar, no arrow buttons, transparent track. WPF
+         ships the Aero bar, which is 17px of grey furniture with steppers on
+         both ends and looks nothing like the rest of this window.
+
+         Vertical only, deliberately: every scroller in this app and in setup
+         disables horizontal scrolling, and a horizontal arm would be a second
+         template carried for a case that never renders.
+
+         Widening is driven from the Thumb's own style rather than the
+         ScrollBar's template triggers, because TargetName cannot reach across a
+         template boundary into the Thumb's template. -->
+    <Style x:Key="ScrollThumb" TargetType="Thumb">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Thumb">
+                    <Border Background="Transparent">
+                        <Border x:Name="Rail"
+                                Width="3"
+                                CornerRadius="1.5"
+                                HorizontalAlignment="Center"
+                                Background="#59000000"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ScrollBar}}" Value="True">
+                            <Setter TargetName="Rail" Property="Width" Value="6"/>
+                            <Setter TargetName="Rail" Property="CornerRadius" Value="3"/>
+                            <Setter TargetName="Rail" Property="Background" Value="#8C000000"/>
+                        </DataTrigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="Rail" Property="Width" Value="6"/>
+                            <Setter TargetName="Rail" Property="CornerRadius" Value="3"/>
+                            <Setter TargetName="Rail" Property="Background" Value="#A6000000"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="InvisibleRepeat" TargetType="RepeatButton">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RepeatButton">
+                    <Border Background="Transparent"/>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="ScrollBar">
+        <Setter Property="Width" Value="12"/>
+        <Setter Property="MinWidth" Value="12"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ScrollBar">
+                    <Grid Background="Transparent">
+                        <Track x:Name="PART_Track" IsDirectionReversed="True">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Style="{StaticResource InvisibleRepeat}"
+                                              Command="ScrollBar.PageUpCommand"/>
+                            </Track.DecreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb Style="{StaticResource ScrollThumb}"/>
+                            </Track.Thumb>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Style="{StaticResource InvisibleRepeat}"
+                                              Command="ScrollBar.PageDownCommand"/>
+                            </Track.IncreaseRepeatButton>
+                        </Track>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+</ResourceDictionary>

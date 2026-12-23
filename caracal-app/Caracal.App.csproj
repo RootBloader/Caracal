@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Library, not WinExe. Stage RENAME hands the name Caracal.exe to the C++
+         host binary, and a WinExe publish would emit an apphost of the same name
+         into the same directory. Library publishes self-contained with no apphost
+         at all; UseAppHost=false is rejected by the SDK (NETSDK1067) on a
+         self-contained project, so this is the way to free the name. The host
+         loads Caracal.dll through hostfxr in the next stage. -->
+    <OutputType>Library</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <!-- WinForms interop is here for exactly one thing: NotifyIcon, since WPF
+         has no tray API of its own. This is the standard, dependency-free way
+         to get a tray icon, not a real WinForms dependency. -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- The host bridge is a struct of function pointers, which is what lets the
+         UI call the host with no marshalling layer and no delegate to keep
+         rooted. That needs unsafe; nothing else here does. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>Caracal</AssemblyName>
+    <RootNamespace>Caracal.App</RootNamespace>
+    <!-- Guarantees runtimeconfig.json and deps.json are written for a library,
+         which is what hostfxr reads to start the runtime. -->
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <!-- No ApplicationManifest and no ApplicationIcon: a library has no apphost
+         to attach them to. app.manifest stays in the repo because the host's own
+         resource manifest is written from its text in the next stage, and
+         caracal.ico is already compiled into the host binary by
+         cmake/compile_definitions/windows.cmake. -->
+  </PropertyGroup>
+
+  <!-- A library project cannot declare an ApplicationDefinition (MC1002). Demoting
+       App.xaml to a Page keeps App.g.cs generating InitializeComponent(), which is
+       what merges Themes/BigSur.xaml into Application.Current.Resources, and stops
+       it generating a Main() the library has no use for. -->
+  <ItemGroup>
+    <ApplicationDefinition Remove="App.xaml" />
+    <Page Include="App.xaml" SubType="Designer" Generator="MSBuild:Compile" />
+  </ItemGroup>
+
+  <!-- UseWindowsForms pulls in implicit global usings for System.Windows.Forms
+       and System.Drawing, which collide with WPF's System.Windows and
+       System.Windows.Media (Application, Color, ...) everywhere in the app.
+       Drop those two; Tray/TrayPresence.cs already aliases them explicitly
+       where it needs the WinForms/GDI+ types. -->
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+</Project>

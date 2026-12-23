@@ -1,0 +1,278 @@
+<Window x:Class="Caracal.Installer.UI.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:Caracal.Installer.UI"
+        Title="Caracal Setup"
+        Width="531"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        WindowStartupLocation="CenterScreen"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="ClearType"
+        FontFamily="{StaticResource AppFont}"
+        UseLayoutRounding="True">
+
+    <Window.Resources>
+        <ui:BoolToVisibilityConverter x:Key="BoolToVisibility"/>
+        <ui:ScreenVisibilityConverter x:Key="ScreenVisibility"/>
+        <ui:LogLevelBrushConverter x:Key="LogLevelBrush"/>
+    </Window.Resources>
+
+    <!-- Shadow and rounded chrome, mirroring caracal-app's window: with
+         WindowStyle=None there is no OS frame, so the corner radius, the drop
+         shadow and the titlebar are drawn here. The margin is what the shadow
+         renders into. -->
+    <!-- The window was drawing about a quarter larger than it should, so the
+         whole thing renders at 0.8. This is a LayoutTransform, not a
+         RenderTransform: the tree is measured and arranged at the smaller size
+         and the text is laid out for it, so nothing is resampled and no glyph
+         goes soft. Every size below stays in the units it was written in.
+
+         ScaleX and the Window's Width move together: the border stretches into
+         whatever the window gives it, so at 0.8 the 531 above is the old 664
+         of layout width. Change one and the other needs the same factor, or
+         the content stops filling the window. SizeToContent handles height. -->
+    <Border Margin="12,6,12,18"
+            CornerRadius="18"
+            Background="{StaticResource WindowBrush}">
+        <Border.LayoutTransform>
+            <ScaleTransform ScaleX="0.8" ScaleY="0.8"/>
+        </Border.LayoutTransform>
+        <Border.Effect>
+            <DropShadowEffect Direction="270" ShadowDepth="10" BlurRadius="30" Color="#1E1432" Opacity="0.32"/>
+        </Border.Effect>
+
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="52"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- Titlebar: 52px, translucent white, hairline bottom, drag area -->
+            <Border Grid.Row="0"
+                    Background="{StaticResource TitlebarBgBrush}"
+                    BorderBrush="{StaticResource HairlineBrush}"
+                    BorderThickness="0,0,0,1"
+                    CornerRadius="18,18,0,0"
+                    MouseLeftButtonDown="Titlebar_MouseLeftButtonDown">
+                <Grid>
+                    <TextBlock Text="Caracal Setup"
+                               Style="{StaticResource WindowTitleText}"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               IsHitTestVisible="False"/>
+
+                    <!-- Traffic lights: 12px, 8px gap, at 20,19 -->
+                    <StackPanel x:Name="TrafficLights" Orientation="Horizontal"
+                                HorizontalAlignment="Left" VerticalAlignment="Top"
+                                Margin="20,19,0,0" Background="Transparent">
+                        <Button x:Name="CloseLight" Style="{StaticResource TrafficLight}"
+                                Margin="0,0,8,0" Click="CloseLight_Click"
+                                AutomationProperties.Name="Close">
+                            <Button.Background>
+                                <RadialGradientBrush GradientOrigin="0.5,0.25">
+                                    <GradientStop Color="#FFFF8A80" Offset="0"/>
+                                    <GradientStop Color="#FFFF5F57" Offset="1"/>
+                                </RadialGradientBrush>
+                            </Button.Background>
+                            <Path Style="{StaticResource LightGlyph}"
+                                  Data="M 3.8,3.8 L 8.2,8.2 M 8.2,3.8 L 3.8,8.2"/>
+                        </Button>
+
+                        <Button x:Name="MinimizeLight" Style="{StaticResource TrafficLight}"
+                                Margin="0,0,8,0" Click="MinimizeLight_Click"
+                                AutomationProperties.Name="Minimize">
+                            <Button.Background>
+                                <RadialGradientBrush GradientOrigin="0.5,0.25">
+                                    <GradientStop Color="#FFFFD566" Offset="0"/>
+                                    <GradientStop Color="#FFFEBC2E" Offset="1"/>
+                                </RadialGradientBrush>
+                            </Button.Background>
+                            <Path Style="{StaticResource LightGlyph}" Data="M 2.8,6 L 9.2,6"/>
+                        </Button>
+
+                        <!-- Zoom is greyed rather than absent. Setup sizes itself to
+                             its content and has no larger state to go to, and macOS
+                             greys the light in exactly that case rather than
+                             dropping it and leaving a gap. -->
+                        <Button x:Name="ZoomLight" Style="{StaticResource TrafficLight}"
+                                IsEnabled="False"
+                                AutomationProperties.Name="Zoom"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <Grid Grid.Row="1" Margin="28,22,28,20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,18">
+            <TextBlock Text="{Binding Headline}"
+                       FontFamily="{StaticResource AppFontDisplay}"
+                       FontSize="22"
+                       FontWeight="SemiBold"
+                       Foreground="{StaticResource TextBrush}"/>
+            <TextBlock Text="{Binding Subhead}"
+                       Margin="0,6,0,0"
+                       FontSize="13"
+                       TextWrapping="Wrap"
+                       Foreground="{StaticResource DimTextBrush}"/>
+        </StackPanel>
+
+        <!-- Existing Caracal installs get an explicit, reversible choice. -->
+        <StackPanel Grid.Row="1"
+                    Margin="0,0,0,18"
+                    Visibility="{Binding ShowUpdateChoices, Converter={StaticResource BoolToVisibility}}">
+            <Border Background="{StaticResource PanelBrush}"
+                    BorderBrush="{StaticResource HairlineBrush}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="14,12"
+                    Margin="0,0,0,10">
+                <StackPanel>
+                    <RadioButton Content="Update Caracal"
+                                 GroupName="InstallMode"
+                                 FontWeight="SemiBold"
+                                 Foreground="{StaticResource TextBrush}"
+                                 IsChecked="{Binding IsUpdateSelected, Mode=TwoWay}"/>
+                    <TextBlock Text="{Binding UpdateDescription}"
+                               Margin="22,5,0,0"
+                               FontSize="12"
+                               TextWrapping="Wrap"
+                               Foreground="{StaticResource DimTextBrush}"/>
+                </StackPanel>
+            </Border>
+
+            <Border Background="{StaticResource PanelBrush}"
+                    BorderBrush="{StaticResource HairlineBrush}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="14,12">
+                <StackPanel>
+                    <RadioButton Content="Reinstall Caracal"
+                                 GroupName="InstallMode"
+                                 FontWeight="SemiBold"
+                                 Foreground="{StaticResource TextBrush}"
+                                 IsChecked="{Binding IsReinstallSelected, Mode=TwoWay}"/>
+                    <TextBlock Text="{Binding ReinstallDescription}"
+                               Margin="22,5,0,0"
+                               FontSize="12"
+                               TextWrapping="Wrap"
+                               Foreground="#FFD70015"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
+        <!-- Sunshine and other forks can only be replaced cleanly. The warning
+             remains on screen until the user presses the destructive action. -->
+        <Border Grid.Row="1"
+                Margin="0,0,0,18"
+                Padding="14,12"
+                CornerRadius="10"
+                Background="#FFFFF4E5"
+                BorderBrush="#55B26B00"
+                BorderThickness="1"
+                Visibility="{Binding ShowReplacementWarning, Converter={StaticResource BoolToVisibility}}">
+            <StackPanel>
+                <TextBlock Text="Settings and pairings will be deleted"
+                           FontWeight="SemiBold"
+                           Foreground="#FF8A4B00"/>
+                <TextBlock Text="{Binding ReplacementWarning}"
+                           Margin="0,5,0,0"
+                           FontSize="12"
+                           TextWrapping="Wrap"
+                           Foreground="#FF6A3B00"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Progress. Shown from the moment a run starts and kept visible
+             afterwards, so the bar ends full rather than vanishing at 98%. -->
+        <StackPanel Grid.Row="2"
+                    Margin="0,0,0,16"
+                    Visibility="{Binding Screen, Converter={StaticResource ScreenVisibility}, ConverterParameter='Running,Done,Failed'}">
+            <Grid Margin="0,0,0,7">
+                <TextBlock Text="{Binding CurrentTitle}"
+                           FontSize="12"
+                           Foreground="{StaticResource DimTextBrush}"/>
+                <TextBlock HorizontalAlignment="Right"
+                           FontSize="12"
+                           FontFamily="Consolas"
+                           Foreground="{StaticResource DimTextBrush}">
+                    <Run Text="{Binding OverallPercent, Mode=OneWay}"/><Run Text="%"/>
+                </TextBlock>
+            </Grid>
+
+            <ProgressBar Height="4"
+                         Minimum="0"
+                         Maximum="1"
+                         Value="{Binding Overall, Mode=OneWay}"
+                         Style="{StaticResource ThinProgressBar}"/>
+        </StackPanel>
+
+        <!-- Log -->
+        <Border Grid.Row="3"
+                Margin="0,12,0,0"
+                Background="{StaticResource LogBrush}"
+                BorderBrush="{StaticResource HairlineBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Visibility="{Binding ShowLog, Converter={StaticResource BoolToVisibility}}">
+            <ScrollViewer x:Name="LogScroller"
+                          MaxHeight="200"
+                          Margin="4"
+                          VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding Log}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding Text}"
+                                       FontFamily="Consolas"
+                                       FontSize="11"
+                                       Margin="8,1"
+                                       TextWrapping="Wrap"
+                                       Foreground="{Binding Level, Converter={StaticResource LogLevelBrush}}"/>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Border>
+
+        <!-- Buttons -->
+        <Grid Grid.Row="4" Margin="0,18,0,0">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <ToggleButton Style="{StaticResource MacSwitch}"
+                              IsChecked="{Binding ShowLog, Mode=TwoWay}"
+                              AutomationProperties.Name="Show details"/>
+                <TextBlock Text="Show details"
+                           Margin="10,0,0,0"
+                           VerticalAlignment="Center"
+                           FontSize="12.5"
+                           Foreground="{StaticResource DimTextBrush}"/>
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Cancel"
+                        Margin="0,0,10,0"
+                        Style="{StaticResource SecondaryButton}"
+                        Click="OnCancel"
+                        Visibility="{Binding Screen, Converter={StaticResource ScreenVisibility}, ConverterParameter='Ready'}"/>
+
+                <Button x:Name="PrimaryButton"
+                        Content="{Binding PrimaryButtonText}"
+                        MinWidth="112"
+                        Style="{StaticResource PrimaryButton}"
+                        Click="OnPrimary"/>
+            </StackPanel>
+        </Grid>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

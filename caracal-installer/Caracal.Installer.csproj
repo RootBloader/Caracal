@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>CaracalSetup</AssemblyName>
+    <RootNamespace>Caracal.Installer</RootNamespace>
+
+    <!-- Main() is written by hand in App.xaml.cs, because the silent path has to
+         run and return an exit code without ever constructing an Application.
+
+         EnableDefaultApplicationDefinition=false is what makes that possible. As
+         an ApplicationDefinition, App.xaml would make the WPF targets generate a
+         Main() into the App partial class, colliding with the hand-written one —
+         two entry points in one type, which StartupObject cannot disambiguate.
+         Turned off, App.xaml falls through to the SDK's default Page items, which
+         still generates InitializeComponent() to merge UI/Theme.xaml into
+         Application.Resources, and generates no Main. -->
+    <StartupObject>Caracal.Installer.App</StartupObject>
+    <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
+
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>caracal.ico</ApplicationIcon>
+
+    <!-- Self-contained, for the same reason caracal-app is: the installer is the
+         one binary guaranteed to run on a machine with nothing on it, so it
+         cannot require the .NET Desktop Runtime to be there first.
+
+         Compressed, which caracal-app is not: this exe is downloaded, and the
+         bundle compresses to roughly a third. The cost is about a second of
+         decompression at startup, paid once, against a payload extract that saves
+         far more than that by running on every core. -->
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+
+    <!-- WPF does not support trimming, so this is off rather than tuned. -->
+    <PublishTrimmed>false</PublishTrimmed>
+
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Get-PnpDevice's data, which is how the driver step confirms the display
+         node actually bound rather than assuming it did. -->
+    <PackageReference Include="System.Management" Version="8.0.0"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Caracal.Installer.Tests"/>
+  </ItemGroup>
+
+</Project>

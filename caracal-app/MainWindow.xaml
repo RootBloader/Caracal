@@ -1,0 +1,367 @@
+<Window x:Class="Caracal.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="clr-namespace:Caracal.App"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="Caracal"
+        Width="520" Height="600"
+        MinWidth="520" MaxWidth="520" MinHeight="420"
+        WindowStyle="None" AllowsTransparency="False" Background="{StaticResource ContentBgBrush}"
+        ResizeMode="CanResize" WindowStartupLocation="CenterScreen"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="Grayscale"
+        FontFamily="{StaticResource AppFont}">
+
+    <Window.InputBindings>
+        <KeyBinding Key="W"
+                    Modifiers="Control"
+                    Command="{x:Static ApplicationCommands.Close}"/>
+    </Window.InputBindings>
+
+    <Window.CommandBindings>
+        <CommandBinding Command="{x:Static ApplicationCommands.Close}"
+                        Executed="CloseCommand_Executed"/>
+    </Window.CommandBindings>
+
+    <!--
+      Text rendering, and why both of these are stated rather than left to default.
+
+      TextFormattingMode was Display, which is GDI-compatible: advance widths
+      rounded to whole pixels and glyph stems hinted onto the pixel grid. That is
+      what made the type look oversharpened and crunchy. Measured at 96 DPI on the
+      real type stack, Display and Ideal disagree by up to 16px across a 273px run
+      of 12.5px text, all of it accumulated rounding, and Display leaves 68 fully
+      blank columns inside that run against Ideal's 46. Those hard on/off gutters
+      between letters are the crunch. At 150% scaling the same setting produces
+      visibly notched stems of uneven weight. Ideal keeps sub-pixel positioning and
+      the real outlines, which is what macOS does.
+
+      TextRenderingMode is set rather than left at Auto because Auto reads
+      per-user font-smoothing settings, and under the service this process runs as
+      LocalSystem, whose hive is not the user's. Grayscale is deliberate, so the six
+      subtrees that render text through a DropShadowEffect match everything else
+      instead of differing by whichever path they took.
+
+      Both are inherited, so everything built in code by SettingsForm,
+      ExtensionsPanel, DevicesPanel and PairingSheet picks them up, as does the
+      combo-box popup through its logical parent.
+
+      UseLayoutRounding stays. It rounds element boundaries, not glyph stems, and
+      it is what keeps the 1px hairlines from smearing.
+    -->
+
+    <!--
+      The HWND is the visible chrome. It used to be a wide per-pixel-alpha
+      layered window around a fixed-width card, with 6 DIPs of transparent reserve
+      above the card and 90 below it for two WPF DropShadowEffects. Windows anchors
+      the HWND's bottom while the top edge is dragged, not the card inset from it;
+      WPF then re-laid out and repainted that inset edge behind the native sizing
+      loop. That is why the visible bottom rubber-banded only from the top grip.
+
+      WindowChrome keeps the native non-client sizing path and DWM shadow without
+      a second, invisible rectangle around the thing being resized. Its border is
+      top and bottom only. Width is still pinned three ways: MinWidth equals
+      MaxWidth here, WM_GETMINMAXINFO pins the user-driven track size, and
+      WM_WINDOWPOSCHANGING rejects a programmatic width.
+
+      Height is only a fallback, since OnSourceInitialized sizes the window to two
+      thirds of its work area before it is shown. The upper bound lives in code
+      because it follows the monitor rather than a constant.
+    -->
+
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="0"
+                            ResizeBorderThickness="0,6,0,6"
+                            GlassFrameThickness="0"
+                            CornerRadius="18"
+                            UseAeroCaptionButtons="False"/>
+    </shell:WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <!-- Traffic-light hover glyph: mockup leaves hover unspecified (spec gap 2);
+             stock macOS convention used: glyphs appear on all lights while the
+             pointer is over the group. -->
+        <Style x:Key="LightGlyph" TargetType="Path">
+            <Setter Property="Stroke" Value="#80000000"/>
+            <Setter Property="StrokeThickness" Value="1.25"/>
+            <Setter Property="StrokeStartLineCap" Value="Round"/>
+            <Setter Property="StrokeEndLineCap" Value="Round"/>
+            <Setter Property="Opacity" Value="0"/>
+            <Setter Property="IsHitTestVisible" Value="False"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsMouseOver, ElementName=TrafficLights}" Value="True">
+                    <Setter Property="Opacity" Value="1"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- One traffic light. These were bare Grids with mouse handlers, which
+             meant the only way to close or minimise the window was a physical
+             mouse: no keyboard route, no automation route, nothing a test could
+             invoke. They are Buttons now. Focusable is off because macOS traffic
+             lights are not in the tab order either and a focus ring would break
+             the chrome; InvokePattern works regardless, so the window controls are
+             now reachable from automation. ButtonBase handles the press itself,
+             so the titlebar drag never sees these clicks and the old
+             press-swallowing handler is gone. -->
+        <Style x:Key="TrafficLight" TargetType="Button">
+            <Setter Property="Width" Value="12"/>
+            <Setter Property="Height" Value="12"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid Background="Transparent">
+                            <Ellipse Fill="{TemplateBinding Background}"
+                                     Stroke="#2E000000" StrokeThickness="0.5"/>
+                            <ContentPresenter/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <!-- The window chrome -->
+        <!-- WindowChrome owns the one 18-DIP outer radius. Giving this content
+             border another radius draws a second curve inside the HWND corner. -->
+        <Border Background="{StaticResource ContentBgBrush}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="44"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- Compact titlebar: translucent white, hairline bottom border, drag area -->
+                <Border Grid.Row="0"
+                        Background="{StaticResource TitlebarBgBrush}"
+                        BorderBrush="{StaticResource HairlineBrush}"
+                        BorderThickness="0,0,0,1"
+                        MouseLeftButtonDown="Titlebar_MouseLeftButtonDown">
+                    <Grid>
+                        <StackPanel Orientation="Horizontal"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    IsHitTestVisible="False">
+                            <TextBlock Text="Caracal" Style="{StaticResource WindowTitleText}"/>
+                            <TextBlock x:Name="TitleVersion" Margin="5,0,0,0"
+                                       VerticalAlignment="Center"
+                                       FontSize="9" Foreground="{StaticResource Label3Brush}"/>
+                        </StackPanel>
+
+                        <!-- Traffic lights: 12px with an 8px gap. -->
+                        <StackPanel x:Name="TrafficLights" Orientation="Horizontal"
+                                    HorizontalAlignment="Left" VerticalAlignment="Top"
+                                    Margin="16,15,0,0" Background="Transparent">
+                            <!-- Close -->
+                            <Button x:Name="CloseLight" Style="{StaticResource TrafficLight}"
+                                    Margin="0,0,8,0" Click="CloseLight_Click"
+                                    AutomationProperties.Name="Close">
+                                <Button.Background>
+                                    <RadialGradientBrush GradientOrigin="0.5,0.25">
+                                        <GradientStop Color="#FFFF8A80" Offset="0"/>
+                                        <GradientStop Color="#FFFF5F57" Offset="1"/>
+                                    </RadialGradientBrush>
+                                </Button.Background>
+                                <Path Style="{StaticResource LightGlyph}"
+                                      Data="M 3.8,3.8 L 8.2,8.2 M 8.2,3.8 L 3.8,8.2"/>
+                            </Button>
+                            <!-- Minimize -->
+                            <Button x:Name="MinimizeLight" Style="{StaticResource TrafficLight}"
+                                    Margin="0,0,8,0" Click="MinimizeLight_Click"
+                                    AutomationProperties.Name="Minimize">
+                                <Button.Background>
+                                    <RadialGradientBrush GradientOrigin="0.5,0.25">
+                                        <GradientStop Color="#FFFFD566" Offset="0"/>
+                                        <GradientStop Color="#FFFEBC2E" Offset="1"/>
+                                    </RadialGradientBrush>
+                                </Button.Background>
+                                <Path Style="{StaticResource LightGlyph}"
+                                      Data="M 2.8,6 L 9.2,6"/>
+                            </Button>
+                            <!-- Zoom. It was inert because the window was fixed-size.
+                                 It fills the height of the work area now, and puts the
+                                 old height back on a second click. The glyph is a
+                                 double arrow rather than the macOS diagonal pair,
+                                 because this window only grows one way and the glyph
+                                 should not promise otherwise. -->
+                            <Button x:Name="ZoomLight" Style="{StaticResource TrafficLight}"
+                                    Click="ZoomLight_Click"
+                                    AutomationProperties.Name="Fill height">
+                                <Button.Background>
+                                    <RadialGradientBrush GradientOrigin="0.5,0.25">
+                                        <GradientStop Color="#FF6EE787" Offset="0"/>
+                                        <GradientStop Color="#FF28C840" Offset="1"/>
+                                    </RadialGradientBrush>
+                                </Button.Background>
+                                <Path Style="{StaticResource LightGlyph}"
+                                      Data="M 3.7,5 L 6,2.9 L 8.3,5 M 3.7,7 L 6,9.1 L 8.3,7"/>
+                            </Button>
+                        </StackPanel>
+
+                        <!-- Advanced Host Setup.
+                             This was a full-width glass card pinned to the bottom of
+                             the window: a heading, a subtitle and a switch, about 70
+                             part of the work area spent on one boolean, permanently,
+                             whether or not anyone was using it. The title bar already
+                             had empty space on this side. Same control, same handler,
+                             no vertical cost.
+
+                             This was a Border listening for MouseLeftButtonUp, and it
+                             took a burst of fast clicks to move. A Border does not
+                             capture its own press, so the MouseLeftButtonDown bubbled
+                             to the titlebar, whose handler calls DragMove(); DragMove
+                             takes capture and runs a modal move loop, and the matching
+                             MouseLeftButtonUp was consumed by that loop instead of
+                             arriving here. Only a click that landed while the loop was
+                             not running got through, which is why spamming worked.
+
+                             It is a ToggleButton now, for the same reason the traffic
+                             lights above are Buttons: ButtonBase captures on the press,
+                             so the titlebar drag never sees the click at all. It also
+                             puts the control in the tab order and on the automation
+                             tree, which a Border with a mouse handler never was.
+
+                             The label and switch now live in this one control's
+                             template. Keeping a second ToggleButton inside made the
+                             click state and animated state travel through a binding,
+                             unlike every switch in the settings form. -->
+                        <app:AnimatedSwitch x:Name="GlassToggle"
+                                      Style="{StaticResource GlassSwitch}"
+                                      Travel="15"
+                                      Content="Advanced"
+                                      HorizontalAlignment="Right" VerticalAlignment="Center"
+                                      Margin="0,0,10,0" Cursor="Hand"
+                                      Click="GlassToggle_Click"
+                                      AutomationProperties.Name="Advanced Host Setup"
+                                      ToolTip="Every setting the host serves, grouped the way its own sections group them"/>
+                    </Grid>
+                </Border>
+
+                <!-- Content: settings scroll between the titlebar and the pinned
+                     glass footer (mockup .scroll / .glasswrap). The window never
+                     grows; the form scrolls inside it. -->
+                <Grid Grid.Row="1">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <ScrollViewer x:Name="MainScroll" Grid.Row="0"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  PreviewMouseWheel="MainScroll_PreviewMouseWheel"
+                                  Focusable="False">
+                        <StackPanel Margin="24,7,24,8">
+                            <!-- Compact status header (mockup .win.open .home).
+                                 The state and the action it invites were four stacked
+                                 rows with 14 DIP between them, which is a lot of a compact
+                                 work area for one sentence and one button. The dot,
+                                 the headline and Pair now share a line: they are read
+                                 together anyway. -->
+                            <StackPanel HorizontalAlignment="Center" Margin="0,0,0,8">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <Grid Width="13" Height="13" VerticalAlignment="Center" Margin="0,1,7,0">
+                                        <Ellipse x:Name="StatusDotRing" Fill="#2E34C759"/>
+                                        <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{StaticResource GreenBrush}"/>
+                                    </Grid>
+                                    <TextBlock x:Name="StatusHeadline" Text="Caracal"
+                                               Style="{StaticResource HeadlineCompactText}"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBlock x:Name="StatusSub" Text=""
+                                           Style="{StaticResource SubheadText}"
+                                           HorizontalAlignment="Center" Margin="0,3,0,0"
+                                           TextWrapping="Wrap" TextAlignment="Center"/>
+                                <Button x:Name="RetryButton" Content="Retry"
+                                        Style="{StaticResource SecondaryButton}"
+                                        HorizontalAlignment="Center" Margin="0,6,0,0"
+                                        Visibility="Collapsed" Click="Retry_Click"/>
+                            </StackPanel>
+
+                            <TextBlock Text="PAIRING"
+                                       Style="{StaticResource SectionHeaderText}"
+                                       Margin="3,12,3,4"/>
+
+                            <!-- The paired-device summary and the action that adds a
+                                 device are one subject, so they share one grouped card. -->
+                            <Border x:Name="PairingCard"
+                                    Background="{StaticResource CardBrush}"
+                                    CornerRadius="10" BorderBrush="#1A000000"
+                                    BorderThickness="1" Margin="0,0,0,2">
+                                <StackPanel>
+                                    <ContentControl x:Name="DevicesHost"
+                                                    Visibility="Collapsed"
+                                                    Focusable="False"/>
+                                    <Border x:Name="DevicesDivider"
+                                            Height="1"
+                                            Background="{StaticResource HairlineBrush}"
+                                            Margin="12,0,0,0"
+                                            Visibility="Collapsed"/>
+                                    <Grid MinHeight="30" Margin="12,5,12,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center"
+                                                    Margin="0,0,10,0">
+                                            <TextBlock Text="Pair a Device"
+                                                       Style="{StaticResource FactLabelText}"/>
+                                            <TextBlock x:Name="PairHint" Text=""
+                                                       Style="{StaticResource RowDescText}"
+                                                       TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                        </StackPanel>
+                                        <Button x:Name="PairButton" Grid.Column="1" Content="Pair"
+                                                Style="{StaticResource PrimaryButton}"
+                                                VerticalAlignment="Center"
+                                                Click="Pair_Click"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="QUICK SETTINGS"
+                                       Style="{StaticResource SectionHeaderText}"
+                                       Margin="3,12,3,4"/>
+                            <ContentControl x:Name="FormHost" Focusable="False"/>
+
+                            <ContentControl x:Name="ExtensionsHost" Focusable="False"/>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- Pinned footer: the status bars, and the source link while
+                         Advanced Host Setup is off. -->
+                    <StackPanel Grid.Row="1" Margin="24,3,24,8">
+                        <ContentControl x:Name="BarsHost" Focusable="False"/>
+                        <TextBlock x:Name="SourceFooter"
+                                   Style="{StaticResource RowDescText}"
+                                   HorizontalAlignment="Center" Margin="0,4,0,0">
+                            <Run Text="Caracal is free software."/>
+                            <Hyperlink x:Name="SourceLink" NavigateUri="https://github.com/RootBloader/Caracal/releases"
+                                       Foreground="{StaticResource Label3Brush}"
+                                       RequestNavigate="SourceLink_RequestNavigate"
+                                       AutomationProperties.Name="Source code and licenses">Source code and licenses</Hyperlink>
+                        </TextBlock>
+                    </StackPanel>
+
+                    <!-- Pairing sheet. Row 1 only, and no row span: a macOS sheet
+                         drops from under the title bar and leaves it alone, so the
+                         dim starts below the chrome rather than covering it.
+                         Content is built in code by PairingSheet. -->
+                    <Grid x:Name="SheetOverlay" Grid.Row="0" Grid.RowSpan="2"
+                          Background="#40000000" Visibility="Collapsed"
+                          ClipToBounds="True"/>
+                </Grid>
+
+                <!-- Modal confirm overlay for hazard writes; content built in code -->
+                <Grid x:Name="DialogOverlay" Grid.RowSpan="2" Background="#59000000"
+                      Visibility="Collapsed"/>
+            </Grid>
+        </Border>
+
+        <!-- The native WindowChrome edge is also the visible outline. A WPF
+             hairline here would be a second rounded corner at the same bounds. -->
+    </Grid>
+</Window>

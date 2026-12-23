@@ -1,0 +1,21 @@
+# Changelog
+
+What changes in each version of Caracal, newest first. Changes from Sunshine
+itself are in its own history.
+
+## [Unreleased]
+
+## [2.4.8] - 2026-12-22
+
+Caracal streams a Windows PC's desktop and games to [Serval](https://github.com/RootBloader/Serval) on a Mac. It runs on 64-bit Windows 10 and 11.
+
+- **Virtual display.** Each stream gets a display at the resolution and refresh rate the Mac asks for, so a PC with no monitor works.
+- **Caracal Cursor.** The pointer moves between the Mac and the PC at the edge of the video.
+- **Caracal Clipboard.** Text, images, RTF and HTML copied on one computer paste on the other.
+- **Caracal Crate.** Files and folders copied on one computer paste on the other.
+- **Caracal Chat.** Plays the Mac's microphone into the Steam Streaming Microphone, using the driver that comes with Steam.
+- **Caracal Color.** Applies the Mac display's colour profile to the stream, and can hold SDR white at a set level in HDR.
+- **Pairing.** Pairs with a PIN or a signed file on a USB drive. Paired devices can be renamed and removed.
+- **Settings.** A settings window opens from the tray, and Serval can change the same settings.
+- **Installer.** Updates Caracal and keeps its configuration, or replaces another Sunshine-based host.
+- **Source and licenses.** Caracal's window links to its source code, and the installer includes the license of each bundled library.

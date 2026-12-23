@@ -1,0 +1,56 @@
+Caracal
+
+Caracal is a modified version of Sunshine, copyright LizardByte and the
+Sunshine contributors. https://github.com/LizardByte/Sunshine
+It also includes code from Vibeshine. https://github.com/Nonary/vibeshine
+
+Caracal's own code and Sunshine's are distributed under the GNU General Public
+License, version 3. LICENSE has the full text. Caracal also links
+libdisplaydevice, which is under the GNU Affero General Public License,
+version 3. Section 13 of both licenses covers the combination: each part keeps
+its own license, and section 13 of the Affero license applies to the whole.
+
+The source is at https://github.com/RootBloader/Caracal
+
+The installer puts dependency licenses and THIRD-PARTY-NOTICES.txt in licenses/.
+The following components are under third-party/ in the source tree:
+
+- libdisplaydevice (Nonary's fork) - GNU Affero General Public License,
+  version 3. https://github.com/Nonary/libdisplaydevice
+- libvirtualdisplay - MIT, Copyright (c) 2026 Chase Payne. The virtual
+  display driver and Vulkan HDR layer in src_assets/windows/drivers/sunshine
+  come from it.
+- moonlight-common-c - GPL-3.0, from the Moonlight project. It contains ENet,
+  MIT, Copyright (c) 2002-2020 Lee Salzman, and nanors, MIT, Copyright (c)
+  2021 Joseph Calderon.
+- Simple-Web-Server - MIT, Copyright (c) 2014-2020 Ole Christian Eidheim.
+- ViGEmClient - MIT, Copyright (c) 2018 Benjamin Hoeglinger-Stelzer.
+- tray - MIT, Copyright (c) 2017 Serge Zaitsev.
+- lizardbyte-common - MIT, Copyright (c) 2026 LizardByte.
+- build-deps - MIT, Copyright (c) 2024 LizardByte.
+- nvapi - NVIDIA's terms, in its License.txt.
+- nv-codec-headers - the notice at the top of each header.
+
+Other programs and libraries in the installer:
+
+- nefconc.exe, in src_assets/windows/drivers/sunshine - MIT, Copyright (c)
+  2022-2026 Nefarius Software Solutions e.U. https://github.com/nefarius/nefcon
+- ViGEmBus installer, downloaded by the build - BSD 3-clause, Copyright (c)
+  2016-2020 Nefarius Software Solutions e.U.
+  https://github.com/nefarius/ViGEmBus
+- FFmpeg with x264, x265 and SVT-AV1, built by LizardByte and downloaded by
+  the build. https://github.com/LizardByte/build-deps
+- .NET 8 runtime and WPF - MIT. https://github.com/dotnet/runtime
+- Boost - Boost Software License 1.0. https://www.boost.org
+- OpenSSL - Apache License 2.0. https://www.openssl.org
+- JSON for Modern C++ - MIT. https://github.com/nlohmann/json
+- MiniUPnPc - BSD 3-clause. https://github.com/miniupnp/miniupnp
+- oneVPL - MIT. https://github.com/intel/libvpl
+- MinHook, Copyright (C) 2009-2017 Tsuda Kageyu.
+  https://github.com/TsudaKageyu/minhook
+- curl (https://curl.se), Opus (https://opus-codec.org) and zlib
+  (https://zlib.net), each under its own license.
+
+©2018 Valve Corporation. Steam and the Steam logo are trademarks and/or
+registered trademarks of Valve Corporation in the U.S. and/or other countries. All
+rights reserved.
