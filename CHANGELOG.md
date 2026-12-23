@@ -9,6 +9,7 @@ itself are in its own history.
 - Continuous audio sends silence at normal speed while nothing plays. It sent one packet every 100 ms.
 - The client microphone reopens the Steam Streaming Microphone when Windows takes it away during a stream. It used to stay silent until the next stream. If five attempts over about eight seconds fail, the microphone stays off until then.
 - Opening the client microphone no longer delays the start of a stream's audio.
+- A lost client microphone packet is rebuilt from the copy in the next one, and up to 100 ms of lost speech is smoothed over. Duplicate and late packets aren't played twice or out of order.
 
 ## [2.4.8] - 2026-12-22
 

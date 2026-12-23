@@ -211,7 +211,9 @@ target_compile_options(caracal_test_pipes PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
 add_executable(caracal_test_audio EXCLUDE_FROM_ALL
         "${CMAKE_SOURCE_DIR}/tests/unit/test_audio_mapping.cpp"
         "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_audio_timing.cpp"
-        "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_mic_reopen.cpp")
+        "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_mic_decoder.cpp"
+        "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_mic_reopen.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/mic_decoder.cpp")
 set_target_properties(caracal_test_audio PROPERTIES CXX_STANDARD 23)
 target_include_directories(caracal_test_audio PRIVATE
         "${CMAKE_SOURCE_DIR}"
@@ -220,6 +222,7 @@ target_link_libraries(caracal_test_audio
         gtest
         gtest_main
         ${CMAKE_THREAD_LIBS_INIT}
+        ${Opus_LIBRARY}
         ${PLATFORM_LIBRARIES})
 target_compile_options(caracal_test_audio PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
 

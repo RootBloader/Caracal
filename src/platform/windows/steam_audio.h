@@ -124,11 +124,12 @@ namespace platf::steam_audio {
      * thread that also serves video. Packets are discarded while the device
      * isn't open.
      *
+     * @param sequence The client's packet number, which shows what was lost or came late.
      * @param opus Encoded packet.
      * @param length Packet length in bytes.
      * @return `true` when the packet was queued for playback.
      */
-    virtual bool submit(const std::uint8_t *opus, std::size_t length) = 0;
+    virtual bool submit(std::uint32_t sequence, const std::uint8_t *opus, std::size_t length) = 0;
 
     /**
      * @brief Stop playing and return the session's playback totals.

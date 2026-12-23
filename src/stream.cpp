@@ -2060,7 +2060,9 @@ namespace stream {
       return;
     }
 
-    if (entry->sink->submit(plaintext.data(), plaintext.size())) {
+    std::uint32_t sequence = 0;
+    std::memcpy(&sequence, datagram.data() + sizeof(SS_PING::payload) + 4, sizeof(sequence));
+    if (entry->sink->submit(util::endian::big(sequence), plaintext.data(), plaintext.size())) {
       ++mic_submitted;
       ++entry->played;
     }

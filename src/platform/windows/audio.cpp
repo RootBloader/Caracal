@@ -9,7 +9,6 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
-#include <deque>
 #include <filesystem>
 #include <format>
 #include <mutex>
@@ -34,6 +33,7 @@
 
 // local includes
 #include "audio_timing.h"
+#include "mic_decoder.h"
 #include "mic_reopen.h"
 #include "src/config.h"
 #include "src/logging.h"
@@ -1848,15 +1848,6 @@ namespace platf::steam_audio {
 
   namespace {
 
-    // ONE format, everywhere, for both pins of the virtual cable.
-    //
-    // The driver copies raw bytes between its render and capture pins with no
-    // conversion of any kind, so the two only carry sound when they are set to
-    // exactly the same thing. 48 kHz mono is that thing: 48 kHz is Opus's own
-    // decode rate, so nothing is ever resampled, and mono is what the client
-    // sends and what a microphone is, so nothing is duplicated either. See
-    // mic_pin_formats() for the sample width, which is not a free choice.
-    constexpr int MIC_SAMPLE_RATE = 48000;  ///< Rate the client encodes at, and the pin rate.
     /// Cushion written into the render buffer before playback starts, and the
     /// shallowest the adaptive cushion will ever go back to. Three packets'
     /// worth: enough to absorb a late one without being audible as delay.
@@ -1952,9 +1943,18 @@ namespace platf::steam_audio {
     /// Where the output limiter starts folding. Speech sits well below this;
     /// only codec overshoot reaches it.
     constexpr float LIMIT_THRESHOLD = 0.891f;  // -1 dBFS
+
+    // ONE format, everywhere, for both pins of the virtual cable.
+    //
+    // The driver copies raw bytes between its render and capture pins with no
+    // conversion of any kind, so the two only carry sound when they are set to
+    // exactly the same thing. 48 kHz mono is that thing: 48 kHz is Opus's own
+    // decode rate, so nothing is ever resampled, and mono is what the client
+    // sends and what a microphone is, so nothing is duplicated either. See
+    // mic_pin_formats() for the sample width, which is not a free choice. The
+    // rate is MIC_SAMPLE_RATE, in mic_decoder.h.
     constexpr WORD MIC_CHANNELS = 1;  ///< A microphone is mono.
-    /// The longest Opus frame the client can send, 60 ms at 48 kHz.
-    constexpr int MIC_MAX_FRAME_SAMPLES = 2880;
+
     /// Roughly half a second of 20 ms packets. Past this the link is not
     /// keeping up and holding more only adds delay to what finally plays.
     constexpr std::size_t MIC_QUEUE_DEPTH = 25;
@@ -2026,13 +2026,14 @@ namespace platf::steam_audio {
           return std::format("the device never played, {} packets discarded", discarded);
         }
         long mean_depth = depth_samples ? frames_to_ms(depth_sum / depth_samples) : 0;
+        const auto &loss = decoder.loss();
         return std::format(
-          "{} packets decoded, {} decode failures, {} write failures, {} starvations, {} late + {} quiet packets dropped, depth {} ms mean, {} ms peak, device reopened {} times, {} packets discarded while it was closed",
-          dequeued, decode_failed, write_failed, starvations, dropped_late, dropped_quiet, mean_depth, frames_to_ms(depth_peak), opens - 1, discarded
+          "{} packets decoded, {} lost ones recovered + {} concealed, {} duplicate or out-of-order packets ignored, {} decode failures, {} write failures, {} starvations, {} late + {} quiet packets dropped, depth {} ms mean, {} ms peak, device reopened {} times, {} packets discarded while it was closed",
+          dequeued, loss.recovered, loss.concealed, loss.late, decode_failed, write_failed, starvations, dropped_late, dropped_quiet, mean_depth, frames_to_ms(depth_peak), opens - 1, discarded
         );
       }
 
-      bool submit(const std::uint8_t *opus, std::size_t length) override {
+      bool submit(std::uint32_t sequence, const std::uint8_t *opus, std::size_t length) override {
         if (!opus || length == 0) {
           return false;
         }
@@ -2047,13 +2048,7 @@ namespace platf::steam_audio {
             ++discarded;
             return false;
           }
-          // Drop from the front, not the back. The newest audio is the audio
-          // somebody is waiting to hear; the oldest is already late.
-          while (queue.size() >= MIC_QUEUE_DEPTH) {
-            queue.pop_front();
-            ++dropped;
-          }
-          queue.emplace_back(opus, opus + length);
+          dropped += queue.push(sequence, std::vector<std::uint8_t>(opus, opus + length));
         }
         wake.notify_one();
         return true;
@@ -2102,21 +2097,16 @@ namespace platf::steam_audio {
       void run() {
         audio::co_init_t co;
 
-        int opus_error = 0;
-        auto decoder = opus_decoder_create(MIC_SAMPLE_RATE, MIC_CHANNELS, &opus_error);
-        if (!decoder || opus_error != OPUS_OK) {
+        if (auto opus_error = decoder.open(); opus_error != OPUS_OK) {
           BOOST_LOG(warning) << "Client microphone is off: the Opus decoder would not start (error "sv << opus_error << ')';
           return;
         }
-        auto free_decoder = util::fail_guard([decoder]() {
-          opus_decoder_destroy(decoder);
-        });
 
         mic_reopen_t reopen;
         while (true) {
           std::string failure;
           device_missing = false;
-          bool ended = play(decoder, reopen, failure);
+          bool ended = play(reopen, failure);
           {
             std::lock_guard lock {mutex};
             playing = false;
@@ -2191,12 +2181,11 @@ namespace platf::steam_audio {
       /**
        * @brief Open the device and pump decoded audio into it until something stops it.
        *
-       * @param decoder Opus decoder, reset here because the packets before this were lost.
        * @param reopen Told when the device starts.
        * @param failure Set to a reason when the device failed.
        * @return `true` when the session ended, `false` when the device failed.
        */
-      bool play(OpusDecoder *decoder, mic_reopen_t &reopen, std::string &failure) {
+      bool play(mic_reopen_t &reopen, std::string &failure) {
         audio::audio_client_t audio_client;
         audio::audio_render_t render_client;
         HANDLE buffer_event = nullptr;
@@ -2213,7 +2202,8 @@ namespace platf::steam_audio {
           return false;
         }
 
-        opus_decoder_ctl(decoder, OPUS_RESET_STATE);
+        // Whatever was decoded before the device failed is no longer what comes next.
+        decoder.reset();
         lost_status = S_OK;
 
         // Prime the buffer before starting, and keep a cushion in it.
@@ -2295,15 +2285,13 @@ namespace platf::steam_audio {
                         << buffer_frames << "-frame buffer, "sv << PREROLL_MS << " ms primed, cushion "sv
                         << PREROLL_MS << " to "sv << frames_to_ms(cushion_ceiling_frames) << " ms"sv;
 
-        std::vector<float> decoded(MIC_MAX_FRAME_SAMPLES * MIC_CHANNELS);
-
         while (true) {
           if (FAILED(lost_status)) {
             failure = std::format("Windows took the Steam Streaming Microphone away (0x{:x})", (std::uint32_t) lost_status);
             return false;
           }
 
-          std::vector<std::uint8_t> packet;
+          std::optional<mic_packet_t> packet;
           {
             std::unique_lock lock {mutex};
             // A timeout rather than a plain wait so the loop still notices
@@ -2314,16 +2302,15 @@ namespace platf::steam_audio {
             if (stopping) {
               return true;
             }
-            if (!queue.empty()) {
-              packet = std::move(queue.front());
-              queue.pop_front();
+            packet = queue.pop();
+            if (packet) {
               // Read while the lock is already held, so the depth reported later
               // costs no second acquisition.
               queued_packets = queue.size();
             }
           }
 
-          if (packet.empty()) {
+          if (!packet) {
             // Nothing is written while the client is muted, so ask after the device here.
             // Otherwise the first words after a mute are lost to reopening it.
             UINT32 padding = 0;
@@ -2334,67 +2321,87 @@ namespace platf::steam_audio {
             continue;
           }
 
-          ++dequeued;
           if (queued_packets > queued_peak) {
             queued_peak = queued_packets;
           }
 
-          auto frames = opus_decode_float(decoder, packet.data(), (opus_int32) packet.size(),
-                                          decoded.data(), MIC_MAX_FRAME_SAMPLES, 0);
-          if (frames <= 0) {
-            // One bad packet is a gap, not a broken microphone.
-            ++decode_failed;
-            last_decode_error = frames;
-            report();
+          auto decoded = decoder.decode(*packet, [&](float *samples, int frames, std::size_t following) {
+            following_frames = following;
+            play_frame(audio_client, render_client, buffer_event, buffer_frames, samples, frames);
+          });
+          if (decoded == 0) {
             continue;
           }
 
-          // Measure, then keep the signal inside unity.
-          //
-          // Opus decodes to float and is free to overshoot: a client peaking at
-          // 0.87 came back at 1.0 here, and everything above unity is clipped
-          // flat by the device, which is what turned loud syllables to
-          // distortion while quiet passages stayed clean. Measured before the
-          // limiter so the reported peak is what the decoder really produced.
-          //
-          // packet_peak is this packet alone, and it is what tells the depth
-          // control whether dropping this packet would be audible. It comes for
-          // free out of a loop that was already reading every sample.
-          float packet_peak = 0;
-          for (int i = 0; i < frames; ++i) {
-            float magnitude = decoded[i] < 0 ? -decoded[i] : decoded[i];
-            if (magnitude > packet_peak) {
-              packet_peak = magnitude;
-            }
-            signal_energy += (double) decoded[i] * decoded[i];
-            ++signal_samples;
+          ++dequeued;
+          if (decoded < 0) {
+            // One bad packet is a gap, not a broken microphone.
+            ++decode_failed;
+            last_decode_error = decoded;
           }
-          if (packet_peak > signal_peak) {
-            signal_peak = packet_peak;
-          }
-
-          // Soft limiter, not a hard clamp. Below the threshold the curve is
-          // the identity, so ordinary speech is untouched; above it the
-          // remaining headroom is compressed along a curve that stays
-          // continuous at the threshold and never reaches unity. Hard clamping
-          // would stop the wraparound but keep the square edges that make the
-          // distortion audible.
-          for (int i = 0; i < frames; ++i) {
-            float sample = decoded[i];
-            float magnitude = sample < 0 ? -sample : sample;
-            if (magnitude > LIMIT_THRESHOLD) {
-              float sign = sample < 0 ? -1.0f : 1.0f;
-              float excess = magnitude - LIMIT_THRESHOLD;
-              float headroom = 1.0f - LIMIT_THRESHOLD;
-              decoded[i] = sign * (LIMIT_THRESHOLD + headroom * (excess / (excess + headroom)));
-              ++limited_samples;
-            }
-          }
-
-          write_frames(audio_client, render_client, buffer_event, buffer_frames,
-                       decoded.data(), (UINT32) frames, packet_peak);
           report();
         }
+      }
+
+      /**
+       * @brief Level one decoded frame and write it into the device.
+       *
+       * Frames rebuilt for lost packets come through here too, one at a time, so the
+       * depth control treats them as the packets they stand in for.
+       *
+       * @param audio_client Client of the open device.
+       * @param render_client Render client to write through.
+       * @param buffer_event Event the device signals when it has taken a buffer.
+       * @param buffer_frames Size of the whole render buffer.
+       * @param samples Decoded mono samples, changed in place.
+       * @param frames How many.
+       */
+      void play_frame(audio::audio_client_t &audio_client, audio::audio_render_t &render_client,
+                      HANDLE buffer_event, UINT32 buffer_frames, float *samples, int frames) {
+        // Measure, then keep the signal inside unity.
+        //
+        // Opus decodes to float and is free to overshoot: a client peaking at
+        // 0.87 came back at 1.0 here, and everything above unity is clipped
+        // flat by the device, which is what turned loud syllables to
+        // distortion while quiet passages stayed clean. Measured before the
+        // limiter so the reported peak is what the decoder really produced.
+        //
+        // packet_peak is this packet alone, and it is what tells the depth
+        // control whether dropping this packet would be audible. It comes for
+        // free out of a loop that was already reading every sample.
+        float packet_peak = 0;
+        for (int i = 0; i < frames; ++i) {
+          float magnitude = samples[i] < 0 ? -samples[i] : samples[i];
+          if (magnitude > packet_peak) {
+            packet_peak = magnitude;
+          }
+          signal_energy += (double) samples[i] * samples[i];
+          ++signal_samples;
+        }
+        if (packet_peak > signal_peak) {
+          signal_peak = packet_peak;
+        }
+
+        // Soft limiter, not a hard clamp. Below the threshold the curve is
+        // the identity, so ordinary speech is untouched; above it the
+        // remaining headroom is compressed along a curve that stays
+        // continuous at the threshold and never reaches unity. Hard clamping
+        // would stop the wraparound but keep the square edges that make the
+        // distortion audible.
+        for (int i = 0; i < frames; ++i) {
+          float sample = samples[i];
+          float magnitude = sample < 0 ? -sample : sample;
+          if (magnitude > LIMIT_THRESHOLD) {
+            float sign = sample < 0 ? -1.0f : 1.0f;
+            float excess = magnitude - LIMIT_THRESHOLD;
+            float headroom = 1.0f - LIMIT_THRESHOLD;
+            samples[i] = sign * (LIMIT_THRESHOLD + headroom * (excess / (excess + headroom)));
+            ++limited_samples;
+          }
+        }
+
+        write_frames(audio_client, render_client, buffer_event, buffer_frames,
+                     samples, (UINT32) frames, packet_peak);
       }
 
       /**
@@ -3095,10 +3102,11 @@ namespace platf::steam_audio {
        * away from being written. Priming a whole cushion of silence there puts
        * 100 ms in and then lands 80 ms of real audio on top of it, so the depth
        * comes out of a starvation at 180 ms in a 200 ms buffer. Counting the
-       * queue makes the insert only the part that will still be missing.
+       * queue makes the insert only the part that will still be missing. Frames
+       * the packet in hand still brings after a loss count the same way.
        */
       UINT32 prime_target(UINT32 frames) const {
-        auto pending = (std::uint64_t) std::min(queued_packets, MIC_QUEUE_DEPTH) * frames;
+        auto pending = (std::uint64_t) (std::min(queued_packets, MIC_QUEUE_DEPTH) + following_frames) * frames;
         return (std::uint64_t) cushion_frames > pending ? cushion_frames - (UINT32) pending : 0;
       }
 
@@ -3366,6 +3374,7 @@ namespace platf::steam_audio {
         }
         last_report = now;
         last_frames_written = frames_written;
+        const auto &loss = decoder.loss();
         double rms = signal_samples ? std::sqrt(signal_energy / (double) signal_samples) : 0;
         // Mean depth over the whole stream so far, not since the last report:
         // the cushion moves on the scale of minutes and the mean is what says
@@ -3374,6 +3383,8 @@ namespace platf::steam_audio {
 
         BOOST_LOG(debug) << "Client microphone sink: "sv << dequeued << " packets, "sv
                          << frames_written << " frames written, "sv
+                         << loss.recovered << " lost packets recovered + "sv << loss.concealed << " concealed, "sv
+                         << loss.late << " duplicate or out-of-order packets ignored, "sv
                          << decode_failed << " decode failures (last "sv << last_decode_error << "), "sv
                          << write_failed << " write failures (last 0x"sv
                          << util::hex(last_write_error).to_string_view() << "), "sv
@@ -3456,6 +3467,7 @@ namespace platf::steam_audio {
       std::uint64_t dropped_late = 0;
       std::size_t queued_packets = 0;
       std::size_t queued_peak = 0;
+      std::size_t following_frames = 0;  ///< Frames still to come from the packet being decoded.
 
       // Linear resampler state, carried across packets so the seam between two
       // does not click fifty times a second. Unused when the capture pin is
@@ -3463,6 +3475,8 @@ namespace platf::steam_audio {
       double resample_pos = 0;
       float resample_prev = 0;
       std::vector<float> resampled;
+
+      mic_decoder_t decoder;  ///< Touched only by the worker thread.
 
       // Touched only by the worker thread, so plain counters rather than
       // atomics: the thread that increments them is the thread that prints them.
@@ -3496,7 +3510,7 @@ namespace platf::steam_audio {
       std::thread worker;
       std::mutex mutex;
       std::condition_variable wake;
-      std::deque<std::vector<std::uint8_t>> queue;
+      mic_queue_t queue {MIC_QUEUE_DEPTH};
       std::size_t dropped = 0;
       std::uint64_t discarded = 0;  ///< Packets that arrived while no device was open.
       bool stopping = false;
