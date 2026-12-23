@@ -153,6 +153,16 @@ namespace platf::steam_audio {
   std::unique_ptr<mic_sink_t> open_microphone_sink(std::string &error);
 
   /**
+   * @brief Put back the default recording devices an earlier stream couldn't.
+   *
+   * The sink makes the Streaming Microphone the default recording device while a client
+   * uses it, and records the previous devices first. They're still on record if Caracal
+   * crashed, or if they were away when the stream ended. Called once at launch, when no
+   * stream can be using it. A role that has been changed since is left alone.
+   */
+  void restore_recording_default();
+
+  /**
    * @brief Put the Streaming Microphone into the format the client sends.
    *
    * Called once at launch. The driver bridges its playback and recording pins

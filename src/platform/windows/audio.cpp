@@ -5,10 +5,12 @@
 #define INITGUID
 
 // standard includes
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <format>
 #include <mutex>
@@ -33,11 +35,13 @@
 
 // local includes
 #include "audio_timing.h"
+#include "default_roles.h"
 #include "mic_decoder.h"
 #include "mic_reopen.h"
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
+#include "src/state_storage.h"
 #include "steam_audio.h"
 #include "utf_utils.h"
 
@@ -1072,6 +1076,63 @@ namespace platf::audio {
     HANDLE mmcss_task_handle = nullptr;  ///< MMCSS task handle for the audio capture thread.
   };
 
+  static_assert(role_count == ERole_enum_count);
+
+  /**
+   * @brief Windows' default devices of one direction, read and set through COM.
+   */
+  class endpoint_roles_t: public default_roles_t {
+  public:
+    /**
+     * @brief Use an audio control's interfaces, which have to outlive this object.
+     *
+     * @param policy Policy interface that sets default devices.
+     * @param device_enum Enumerator that reads them.
+     * @param flow Direction: eRender for playback, eCapture for recording.
+     */
+    endpoint_roles_t(policy_t &policy, device_enum_t &device_enum, EDataFlow flow):
+        policy {policy},
+        device_enum {device_enum},
+        flow {flow} {
+    }
+
+    std::wstring current(std::size_t role) override {
+      device_t device;
+      if (FAILED(device_enum->GetDefaultAudioEndpoint(flow, (ERole) role, &device)) || !device) {
+        return {};
+      }
+
+      wstring_t id;
+      if (FAILED(device->GetId(&id)) || !id) {
+        return {};
+      }
+      return id.get();
+    }
+
+    bool assign(std::size_t role, const std::wstring &id) override {
+      // Copied for the same reason set_format() copies: the interface is undocumented.
+      auto id_copy = id;
+      auto status = policy->SetDefaultEndpoint(id_copy.c_str(), (ERole) role);
+      if (FAILED(status)) {
+        BOOST_LOG(warning) << "Couldn't make ["sv << utf_utils::to_utf8(id) << "] the default device for role ["sv << role << "]: 0x"sv << util::hex(status).to_string_view();
+        return false;
+      }
+      return true;
+    }
+
+    bool available(const std::wstring &id) override {
+      device_t device;
+      DWORD state = 0;
+      return SUCCEEDED(device_enum->GetDevice(id.c_str(), &device)) && device &&
+             SUCCEEDED(device->GetState(&state)) && state == DEVICE_STATE_ACTIVE;
+    }
+
+  private:
+    policy_t &policy;
+    device_enum_t &device_enum;
+    EDataFlow flow;
+  };
+
   /**
    * @brief Platform audio controller that manages sinks and microphone capture.
    */
@@ -1703,6 +1764,10 @@ namespace platf {
       audio_ctrl.reset_default_device();
     }
 
+    // A stream that crashed, or ended while the previous device was away, leaves the
+    // Streaming Microphone as the default recording device. Nothing plays into it now.
+    steam_audio::restore_recording_default();
+
     // Put the Streaming Microphone into the one format the client sends, once,
     // here rather than at stream time. Doing it while nothing has the endpoint
     // open is the only moment Windows reliably accepts the change, and it means
@@ -2011,6 +2076,105 @@ namespace platf::steam_audio {
     }
 
     /**
+     * @brief Keeps the default recording devices the client microphone replaced in the state file.
+     */
+    class recording_default_record_t: public audio::role_record_t {
+    public:
+      std::optional<audio::role_loan_t> load() override {
+        const auto undo = statefile::load_recording_default_undo();
+        if (!undo) {
+          BOOST_LOG(warning) << "Couldn't read which default recording devices to restore, so they stay as they are"sv;
+          return std::nullopt;
+        }
+        return audio::role_loan_t {
+          {
+            utf_utils::from_utf8(undo->previous_console),
+            utf_utils::from_utf8(undo->previous_multimedia),
+            utf_utils::from_utf8(undo->previous_communications),
+          },
+          utf_utils::from_utf8(undo->applied),
+        };
+      }
+
+      bool save(const audio::role_loan_t &loan) override {
+        return statefile::save_recording_default_undo({
+          utf_utils::to_utf8(loan.previous[eConsole]),
+          utf_utils::to_utf8(loan.previous[eMultimedia]),
+          utf_utils::to_utf8(loan.previous[eCommunications]),
+          utf_utils::to_utf8(loan.applied),
+        });
+      }
+
+      void clear() override {
+        statefile::clear_recording_default_undo();
+      }
+    };
+
+    /**
+     * @brief Makes the Steam Streaming Microphone the default recording device while it exists.
+     *
+     * Applications that record from the default device then hear the client. Every
+     * session with a microphone holds one, and they share the takeover. Created and
+     * destroyed on a thread that has COM initialized. Nothing it does is worth ending the
+     * stream for, so no exception leaves it.
+     */
+    class recording_default_t {
+    public:
+      /**
+       * @brief Take over the default recording device.
+       *
+       * @param device_id The Streaming Microphone's recording endpoint.
+       */
+      explicit recording_default_t(const std::wstring &device_id) {
+        try {
+          std::lock_guard lock {mutex};
+          if (control.init()) {
+            return;
+          }
+
+          audio::endpoint_roles_t roles {control.policy, control.device_enum, eCapture};
+          joined = true;  // Before join(), which counts this session even if it throws.
+          if (takeover.join(roles, device_id, record)) {
+            BOOST_LOG(info) << "The Steam Streaming Microphone is the default recording device until the client microphone closes"sv;
+          }
+        } catch (const std::exception &e) {
+          BOOST_LOG(warning) << "Couldn't make the Steam Streaming Microphone the default recording device: "sv << e.what();
+        }
+      }
+
+      ~recording_default_t() {
+        if (!joined) {
+          return;
+        }
+
+        try {
+          std::lock_guard lock {mutex};
+          audio::endpoint_roles_t roles {control.policy, control.device_enum, eCapture};
+          const auto restored = takeover.leave(roles, record);
+          if (restored.count) {
+            BOOST_LOG(info) << "Restored the default recording device"sv;
+          }
+          if (restored.pending != audio::role_ids_t {}) {
+            BOOST_LOG(warning) << "Couldn't restore every default recording device. Caracal tries again after the next client microphone and at its next start"sv;
+          }
+        } catch (const std::exception &e) {
+          BOOST_LOG(warning) << "Couldn't restore the default recording device: "sv << e.what();
+        }
+      }
+
+      recording_default_t(const recording_default_t &) = delete;
+      recording_default_t &operator=(const recording_default_t &) = delete;
+
+    private:
+      static inline std::mutex mutex;
+      static inline audio::role_takeover_t takeover;  ///< Guarded by `mutex`.
+
+      audio::audio_control_t control;
+      recording_default_record_t record;
+      bool joined = false;
+    };
+
+    /**
      * @brief Writes decoded client microphone audio into the Steam virtual mic.
      */
     class wasapi_mic_sink_t: public mic_sink_t {
@@ -2103,10 +2267,13 @@ namespace platf::steam_audio {
         }
 
         mic_reopen_t reopen;
+        // Kept while the device is reopened, or every hiccup would switch applications
+        // to another microphone and back.
+        std::optional<recording_default_t> recording_default;
         while (true) {
           std::string failure;
           device_missing = false;
-          bool ended = play(reopen, failure);
+          bool ended = play(reopen, recording_default, failure);
           {
             std::lock_guard lock {mutex};
             playing = false;
@@ -2182,10 +2349,11 @@ namespace platf::steam_audio {
        * @brief Open the device and pump decoded audio into it until something stops it.
        *
        * @param reopen Told when the device starts.
+       * @param recording_default Filled in when the client's first packet arrives.
        * @param failure Set to a reason when the device failed.
        * @return `true` when the session ended, `false` when the device failed.
        */
-      bool play(mic_reopen_t &reopen, std::string &failure) {
+      bool play(mic_reopen_t &reopen, std::optional<recording_default_t> &recording_default, std::string &failure) {
         audio::audio_client_t audio_client;
         audio::audio_render_t render_client;
         HANDLE buffer_event = nullptr;
@@ -2301,6 +2469,14 @@ namespace platf::steam_audio {
             });
             if (stopping) {
               return true;
+            }
+            if (!queue.empty() && !recording_default) {
+              // Not before the client sends something: the microphone is offered to every
+              // client, and one that never uses it must not cost the PC its own. The switch
+              // takes a while, so it comes before a packet is taken and the queue counted.
+              lock.unlock();
+              recording_default.emplace(recording_id);
+              continue;
             }
             packet = queue.pop();
             if (packet) {
@@ -2696,6 +2872,7 @@ namespace platf::steam_audio {
           error = "The Steam Streaming Microphone has no recording endpoint";
           return false;
         }
+        recording_id = capture_match->second;
 
         // Put both pins on one format before anything is activated on either.
         //
@@ -3498,6 +3675,7 @@ namespace platf::steam_audio {
       std::uint64_t opens = 0;  ///< Times the device started playing.
       HRESULT lost_status = S_OK;  ///< The failure that means the open device is dead.
       bool device_missing = false;  ///< The last open found no device at all.
+      std::wstring recording_id;  ///< Endpoint applications record the client from.
 
       // Counter values at the last problem warning, and when it was logged.
       std::uint64_t warned_decode_failed = 0;
@@ -3546,6 +3724,27 @@ namespace platf::steam_audio {
       BOOST_LOG(warning) << "Steam Streaming Microphone pins would not take a shared format ("sv
                          << outcome << "). Set the same Default Format on both halves of the device"sv
                          << " in Sound settings, or recorded audio will play at the wrong rate."sv;
+    }
+  }
+
+  void restore_recording_default() {
+    recording_default_record_t record;
+    const auto loan = record.load();
+    if (!loan || loan->applied.empty()) {
+      return;
+    }
+
+    audio::co_init_t co;
+    audio::audio_control_t control;
+    if (control.init()) {
+      return;
+    }
+
+    // Right after Windows starts, a USB microphone may not be there yet. It stays in the
+    // record for the next stream or start then.
+    audio::endpoint_roles_t roles {control.policy, control.device_enum, eCapture};
+    if (audio::settle_roles(roles, *loan, record).count) {
+      BOOST_LOG(info) << "Restored the default recording device left over from an earlier stream"sv;
     }
   }
 
