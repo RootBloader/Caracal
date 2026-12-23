@@ -180,6 +180,7 @@ namespace VDISPLAY {
     bool framegen_refresh_active = false;
     int framegen_refresh_multiplier = 1;
     bool hdr_requested = false;
+    uint32_t hdr_peak_nits = 0;  ///< Peak the client asked for, 0 when it didn't.
     std::string client_uid;
     std::string client_name;
     std::optional<std::string> hdr_profile;
@@ -205,7 +206,8 @@ namespace VDISPLAY {
     int framegen_refresh_multiplier = 1,
     bool hdr_requested = false,
     bool allow_pending_enumeration = false,
-    bool replace_existing = true
+    bool replace_existing = true,
+    uint32_t hdr_peak_nits = 0
   );
 
   // Apply an HDR color profile to a physical output (best-effort).

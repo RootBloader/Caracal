@@ -231,7 +231,8 @@ target_compile_options(caracal_test_audio PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
 # What the host does to a streamed display's color settings, with Windows' profile
 # lists replaced by a map.
 add_executable(caracal_test_display_color EXCLUDE_FROM_ALL
-        "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_color_profile_recovery.cpp")
+        "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_color_profile_recovery.cpp"
+        "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_virtual_display_peak.cpp")
 set_target_properties(caracal_test_display_color PROPERTIES CXX_STANDARD 23)
 target_include_directories(caracal_test_display_color PRIVATE
         "${CMAKE_SOURCE_DIR}"
@@ -240,6 +241,7 @@ target_link_libraries(caracal_test_display_color
         gtest
         gtest_main
         ${CMAKE_THREAD_LIBS_INIT}
+        libvirtualdisplay::driver
         ${PLATFORM_LIBRARIES})
 target_compile_options(caracal_test_display_color PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
 

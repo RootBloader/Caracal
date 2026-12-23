@@ -1,4 +1,5 @@
 #include "virtual_display.h"
+#include "virtual_display_peak.h"
 
 #include <virtual_display/driver/control_client.h>
 #include <virtual_display/driver/windows_control_client.h>
@@ -105,7 +106,8 @@ namespace VDISPLAY_SUNSHINE {
     int framegen_refresh_multiplier = 1,
     bool hdr_requested = false,
     bool allow_pending_enumeration = false,
-    bool replace_existing = true
+    bool replace_existing = true,
+    uint32_t hdr_peak_nits = 0
   );
   bool removeVirtualDisplay(const GUID &guid);
   uint64_t client_uuid_to_virtual_display_id(const GUID &client_guid);
@@ -147,7 +149,6 @@ namespace VDISPLAY_SUNSHINE {
     constexpr std::wstring_view SUNSHINE_DRIVER_HARDWARE_ID = L"root\\sunshinevirtualdisplay";
     constexpr std::wstring_view SUNSHINE_DRIVER_FRIENDLY_NAME_W = L"Sunshine Virtual Display Driver";
     constexpr std::uint32_t DRIVER_LEASE_TIMEOUT_MS = 30000;
-    constexpr std::uint32_t VIRTUAL_DISPLAY_HDR_PEAK_NITS = 1000;  ///< Peak luminance the virtual display declares in its HDR metadata.
     constexpr std::uint16_t REQUIRED_DRIVER_PROTOCOL_MAJOR = sunshine_driver::kProtocolVersionMajor;
     constexpr std::uint16_t REQUIRED_DRIVER_PROTOCOL_MINOR = sunshine_driver::kMinimumCompatibleProtocolVersionMinor;
     constexpr std::uint16_t SECURE_RECLAIM_DRIVER_PROTOCOL_MINOR = 7;
@@ -3997,7 +3998,10 @@ namespace VDISPLAY_SUNSHINE {
         state.params.base_fps_millihz,
         state.params.framegen_refresh_active,
         state.params.framegen_refresh_multiplier,
-        state.params.hdr_requested
+        state.params.hdr_requested,
+        false,
+        true,
+        state.params.hdr_peak_nits
       );
       if (!recreation) {
         BOOST_LOG(warning) << "Virtual display recovery: createVirtualDisplay failed for " << state.describe_target();
@@ -5223,6 +5227,7 @@ namespace VDISPLAY_SUNSHINE {
       bool hdr_requested,
       bool allow_pending_enumeration,
       bool replace_existing,
+      uint32_t hdr_peak_nits,
       bool &allow_driver_recovery
     ) {
       auto transport = control_transport_snapshot();
@@ -5391,13 +5396,9 @@ namespace VDISPLAY_SUNSHINE {
       }
       create_request.refresh_rate_millihz = descriptor_fps;
       create_request.requested_timeout_ms = DRIVER_LEASE_TIMEOUT_MS;
-      // Peak luminance the virtual display declares in its HDR metadata. This used to
-      // read config::video.rtx_hdr.peak_brightness, which was a dial on an RTX HDR
-      // conversion pipeline this fork does not carry -- the display's declared
-      // luminance has nothing to do with that feature, and it was the one field of
-      // that struct anything still read. The value is the same default it always
-      // resolved to in practice.
-      create_request.hdr_max_luminance_nits = VIRTUAL_DISPLAY_HDR_PEAK_NITS;
+      // Fixed for the life of the display: a reused one keeps the peak it was
+      // created with.
+      create_request.hdr_max_luminance_nits = VDISPLAY::hdr_peak_nits_for_client(hdr_peak_nits);
       const auto temporary_display_name = make_temporary_display_name(s_client_name);
       std::memcpy(create_request.display_name, temporary_display_name.data(), temporary_display_name.size());
 
@@ -5751,7 +5752,8 @@ namespace VDISPLAY_SUNSHINE {
     int framegen_refresh_multiplier,
     bool hdr_requested,
     bool allow_pending_enumeration,
-    bool replace_existing
+    bool replace_existing,
+    uint32_t hdr_peak_nits
   ) {
     std::lock_guard<std::recursive_mutex> operation_lock(g_virtual_display_operation_mutex);
     if (!ensure_virtual_display_process_ownership()) {
@@ -5783,6 +5785,7 @@ namespace VDISPLAY_SUNSHINE {
         hdr_requested,
         allow_pending_enumeration,
         replace_existing,
+        hdr_peak_nits,
         allow_driver_recovery
       );
       if (!result) {
