@@ -211,6 +211,7 @@ target_compile_options(caracal_test_pipes PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
 add_executable(caracal_test_audio EXCLUDE_FROM_ALL
         "${CMAKE_SOURCE_DIR}/tests/unit/test_audio_mapping.cpp"
         "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_audio_timing.cpp"
+        "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_capture_target.cpp"
         "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_default_roles.cpp"
         "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_mic_decoder.cpp"
         "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_mic_reopen.cpp"

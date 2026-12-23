@@ -6,6 +6,7 @@
 
 // standard includes
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -35,6 +36,7 @@
 
 // local includes
 #include "audio_timing.h"
+#include "capture_target.h"
 #include "default_roles.h"
 #include "mic_decoder.h"
 #include "mic_reopen.h"
@@ -644,6 +646,24 @@ namespace platf::audio {
   }
 
   /**
+   * @brief Open an endpoint by its ID.
+   *
+   * @param device_enum Windows multimedia device enumerator.
+   * @param id Endpoint ID.
+   * @return The endpoint, or an empty handle when it isn't active.
+   */
+  device_t active_device(device_enum_t &device_enum, const std::wstring &id) {
+    device_t device;
+    DWORD state = 0;
+    if (FAILED(device_enum->GetDevice(id.c_str(), &device)) || !device ||
+        FAILED(device->GetState(&state)) || state != DEVICE_STATE_ACTIVE) {
+      return nullptr;
+    }
+
+    return device;
+  }
+
+  /**
    * @brief Windows audio endpoint notification callback registered with MMDevice.
    */
   class audio_notification_t: public ::IMMNotificationClient {
@@ -709,12 +729,13 @@ namespace platf::audio {
     }
 
     /**
-     * @brief Ignore endpoint-add notifications.
+     * @brief Handle a new endpoint.
      *
      * @param pwstrDeviceId Windows endpoint ID for the added device.
-     * @return S_OK because Sunshine does not act on this notification.
+     * @return S_OK after recording that a device arrived.
      */
     HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR pwstrDeviceId) {
+      device_arrived_flag.store(true);
       return S_OK;
     }
 
@@ -739,6 +760,9 @@ namespace platf::audio {
       LPCWSTR pwstrDeviceId,
       DWORD dwNewState
     ) {
+      if (dwNewState == DEVICE_STATE_ACTIVE) {
+        device_arrived_flag.store(true);
+      }
       return S_OK;
     }
 
@@ -764,8 +788,17 @@ namespace platf::audio {
       return default_render_device_changed_flag.exchange(false);
     }
 
+    /**
+     * @brief Checks if a device became available and resets the arrival flag
+     * @return `true` if a device arrived since last call
+     */
+    bool check_device_arrived() {
+      return device_arrived_flag.exchange(false);
+    }
+
   private:
     std::atomic_bool default_render_device_changed_flag;
+    std::atomic_bool device_arrived_flag {true};  ///< Set at first, for a device that came just before this was registered.
   };
 
   /**
@@ -813,9 +846,10 @@ namespace platf::audio {
      * @param frame_size Number of samples captured per audio frame.
      * @param channels_out Channels out.
      * @param continuous Whether silent audio should continue to be emitted.
+     * @param target Endpoint to capture.
      * @return 0 on success; nonzero or negative platform status on failure.
      */
-    int init(std::uint32_t sample_rate, std::uint32_t frame_size, std::uint32_t channels_out, bool continuous) {
+    int init(std::uint32_t sample_rate, std::uint32_t frame_size, std::uint32_t channels_out, bool continuous, const capture_target_t &target) {
       audio_event.reset(CreateEventA(nullptr, FALSE, FALSE, nullptr));
       if (!audio_event) {
         BOOST_LOG(error) << "Couldn't create Event handle"sv;
@@ -846,7 +880,8 @@ namespace platf::audio {
         return -1;
       }
 
-      auto device = default_device(device_enum);
+      follows_default = target.follows_default();
+      auto device = follows_default ? default_device(device_enum) : active_device(device_enum, target.device_id);
       if (!device) {
         return -1;
       }
@@ -964,7 +999,15 @@ namespace platf::audio {
           (*default_endpt_changed_cb)();
         }
 
-        // Reinitialize to pick up the new default device
+        // Reinitialize to pick up the new default device. A chosen endpoint is captured
+        // wherever the default goes.
+        if (follows_default) {
+          return capture_e::reinit;
+        }
+      }
+
+      // Check if the chosen endpoint is back, while the default device stands in for it
+      if (chosen_endpt_back_cb && endpt_notification.check_device_arrived() && (*chosen_endpt_back_cb)()) {
         return capture_e::reinit;
       }
 
@@ -1064,6 +1107,8 @@ namespace platf::audio {
 
     audio_notification_t endpt_notification;  ///< Endpoint notification callback registered with Windows.
     std::optional<std::function<void()>> default_endpt_changed_cb;  ///< Callback invoked when the default endpoint changes.
+    std::optional<std::function<bool()>> chosen_endpt_back_cb;  ///< Asks whether the chosen endpoint is available again.
+    bool follows_default = true;  ///< Whether the default endpoint is captured, whichever it is.
 
     DWORD default_latency_ms;  ///< WASAPI default device period, the longest wait for a packet.
 
@@ -1121,10 +1166,7 @@ namespace platf::audio {
     }
 
     bool available(const std::wstring &id) override {
-      device_t device;
-      DWORD state = 0;
-      return SUCCEEDED(device_enum->GetDevice(id.c_str(), &device)) && device &&
-             SUCCEEDED(device->GetState(&state)) && state == DEVICE_STATE_ACTIVE;
+      return (bool) active_device(device_enum, id);
     }
 
   private:
@@ -1234,22 +1276,68 @@ namespace platf::audio {
      * @return Microphone capture object for the requested audio layout.
      */
     std::unique_ptr<mic_t> microphone(const std::uint8_t *mapping, int channels, std::uint32_t sample_rate, std::uint32_t frame_size, bool continuous_audio, [[maybe_unused]] bool host_audio_enabled) override {
+      std::string assigned;
+      {
+        std::lock_guard lock {assigned_mutex};
+        assigned = assigned_sink;
+      }
+      const auto target = capture_target(assigned, config::audio.sink, [this](const std::string &sink) {
+        return sink_device_id(sink);
+      });
+
+      if (target.missing()) {
+        if (!chosen_sink_missing.exchange(true)) {
+          BOOST_LOG(warning) << "Audio sink ["sv << target.sink << "] isn't available, so the default device is captured until it's back"sv;
+        }
+      } else if (chosen_sink_missing.exchange(false)) {
+        BOOST_LOG(info) << "Audio sink ["sv << target.sink << "] is back"sv;
+        if (!assigned.empty()) {
+          // Windows gave the default to another device meanwhile, and applications with it.
+          set_sink(assigned);
+        }
+      }
+
       auto mic = std::make_unique<mic_wasapi_t>();
 
-      if (mic->init(sample_rate, frame_size, channels, continuous_audio)) {
+      if (mic->init(sample_rate, frame_size, channels, continuous_audio, target)) {
         return nullptr;
       }
 
-      // If this is a virtual sink, set a callback that will change the sink back if it's changed
-      auto virtual_sink_info = extract_virtual_sink_info(assigned_sink);
-      if (virtual_sink_info) {
-        mic->default_endpt_changed_cb = [this] {
-          BOOST_LOG(info) << "Resetting sink to ["sv << assigned_sink << "] after default changed";
-          set_sink(assigned_sink);
+      if (target.missing()) {
+        mic->chosen_endpt_back_cb = [this, sink = target.sink] {
+          return !sink_device_id(sink).empty();
+        };
+      } else if (extract_virtual_sink_info(assigned)) {
+        // If this is a virtual sink, set a callback that will change the sink back if it's changed
+        mic->default_endpt_changed_cb = [this, target] {
+          // Setting the sink is reported as a change of default too, and must not lead to another.
+          endpoint_roles_t roles {policy, device_enum, eRender};
+          if (read_roles(roles) == role_ids_t {target.device_id, target.device_id, target.device_id}) {
+            return;
+          }
+
+          BOOST_LOG(info) << "Resetting sink to ["sv << target.sink << "] after default changed";
+          set_sink(target.sink);
         };
       }
 
       return mic;
+    }
+
+    /**
+     * @brief Find the endpoint a sink name stands for.
+     *
+     * @param sink Virtual sink name, or a device's ID or name.
+     * @return Endpoint ID, or empty when the endpoint isn't active.
+     */
+    std::wstring sink_device_id(const std::string &sink) {
+      if (const auto virtual_sink_info = extract_virtual_sink_info(sink)) {
+        const auto &device_id = virtual_sink_info->first;
+        return active_device(device_enum, device_id) ? device_id : std::wstring {};
+      }
+
+      const auto matched = find_device_id(match_all_fields(utf_utils::from_utf8(sink)));
+      return matched ? matched->second : std::wstring {};
     }
 
     /**
@@ -1336,9 +1424,16 @@ namespace platf::audio {
      * @brief Update the sink value on the backend.
      *
      * @param sink Audio sink name to route or capture.
-     * @return Status from updating sink.
+     * @return 0 when the sink was set, or isn't there yet; the number of failed roles or -1 otherwise.
      */
     int set_sink(const std::string &sink) override {
+      if (sink_device_id(sink).empty()) {
+        // microphone() captures the default device until it's there, and then sets it.
+        std::lock_guard lock {assigned_mutex};
+        assigned_sink = sink;
+        return 0;
+      }
+
       auto device_id = set_format(sink);
       if (!device_id) {
         return -1;
@@ -1352,6 +1447,10 @@ namespace platf::audio {
         }
         // Set even if a role below fails, because the others still have to be put back.
         assigned_device_id = *device_id;
+        // Kept to set it back after another application changes it, and for other streams
+        // to capture. Not before its format was accepted, or they'd capture a sink that
+        // nothing plays into.
+        assigned_sink = sink;
       }
 
       int failure {};
@@ -1367,12 +1466,6 @@ namespace platf::audio {
 
           ++failure;
         }
-      }
-
-      // Remember the assigned sink name, so we have it for later if we need to set it
-      // back after another application changes it
-      if (!failure) {
-        assigned_sink = sink;
       }
 
       return failure;
@@ -1399,7 +1492,7 @@ namespace platf::audio {
         return 0;  // set_sink() never changed a role.
       }
       if (previous == role_ids_t {}) {
-        return set_sink(sink);
+        previous.fill(sink_device_id(sink));
       }
 
       endpoint_roles_t roles {policy, device_enum, eRender};
@@ -1729,10 +1822,11 @@ namespace platf::audio {
 
     policy_t policy;  ///< Windows policy configuration interface used to switch default audio devices.
     audio::device_enum_t device_enum;  ///< Device enumerator used to query and watch audio endpoints.
-    std::string assigned_sink;  ///< Virtual sink assigned while Sunshine captures host audio.
-    std::mutex assigned_mutex;  ///< Guards the two below, because every stream's capture thread can call set_sink().
+    std::mutex assigned_mutex;  ///< Guards the three below, which every stream's capture thread uses.
+    std::string assigned_sink;  ///< Sink last given to set_sink().
     std::wstring assigned_device_id;  ///< Device set_sink() last gave the roles.
     role_ids_t host_device_ids;  ///< Each role's device before set_sink() first changed it.
+    std::atomic_bool chosen_sink_missing {false};  ///< Whether the default device stands in for the chosen sink.
   };
 }  // namespace platf::audio
 
