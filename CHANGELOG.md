@@ -14,6 +14,8 @@ itself are in its own history.
 - A separate default communications device is kept when a stream ends. It used to be replaced with the default playback device, and still is if it's disconnected then.
 - When an audio sink is set, the stream carries that sink's sound even if Windows' default device changes. If the sink is unplugged, the default device is used until it's back. A stream used to have no audio when the sink was missing at its start.
 - The Steam Streaming Speakers no longer stay disabled after Caracal moves the default device off them at its start. Caracal disables them for a moment to do that. If Windows refuses to enable them again, or Caracal stops in between, it tries again at its next start.
+- Caracal Color no longer applies the Mac display's colour profile to the streamed display. It made colour-managed apps shift their colours: on a P3 Mac, pure red in Edge left the PC as EA3323. In HDR, Windows ignored it.
+- A colour profile that an earlier version left on a display is removed the next time that display is streamed. Those versions forgot about it if the display was disconnected when the stream ended.
 
 ## [2.4.8] - 2026-12-22
 

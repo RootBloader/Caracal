@@ -45,8 +45,6 @@ namespace VDISPLAY {
 
   // Windows 11 keeps two default-profile lists per display: the standard list
   // serves SDR (including Advanced Color SDR), the extended list serves HDR.
-  // Caracal Color writes the one matching the negotiated stream mode and must
-  // never touch the other, so the slot is explicit everywhere.
   enum class color_profile_slot_e {
     standard,  ///< CPST_STANDARD_DISPLAY_COLOR_MODE, associateAsAdvancedColor = FALSE
     extended  ///< CPST_EXTENDED_DISPLAY_COLOR_MODE, associateAsAdvancedColor = TRUE
@@ -77,14 +75,6 @@ namespace VDISPLAY {
     color_profile_slot_e slot,
     bool system_wide
   );
-
-  /// Which association list Windows composes this display from for the
-  /// calling thread's user: `true` for the system-wide list, `false` when that
-  /// user has "Use my settings for this device" on and Windows reads their own
-  /// list instead. The answer lives in the user's registry hive, so a SYSTEM
-  /// caller asks while impersonating them. Empty when the display isn't
-  /// active or the API is missing.
-  std::optional<bool> display_reads_system_wide_profiles(const std::wstring &monitor_device_path);
 
   /// The display's active color mode as GET_ADVANCED_COLOR_INFO_2 reports it.
   /// "SDR", "WCG", or "HDR"; falls back to the documented v1 read on builds

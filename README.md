@@ -45,7 +45,7 @@ The two Steam drivers are installed from Steam's own files, so Steam has to be o
 - **Caracal Clipboard.** Moves text, images, RTF and HTML between the Windows clipboard and the Mac's.
 - **Caracal Crate.** Files and folders copied on either side paste on the other, and a paste into Explorer shows Explorer's own progress dialog. Transfers have their own threads and connections, and a rate limit keeps them from crowding out the stream. Serval sets the limit; `crate_rate_mbps` (1000 by default) applies to a client that doesn't.
 - **Caracal Chat.** Plays the Mac's microphone into the Steam Streaming Microphone, so games and Discord see an ordinary Windows input.
-- **Caracal Color.** Applies the Mac display's colour profile to the streamed display until the stream ends, and can hold SDR white at a set level in HDR.
+- **Caracal Color.** Holds SDR white at the level the Mac asks for during an HDR stream, so white matches on both.
 - **Jumpstart.** Pairs from a signed file on a USB drive, with no PIN and no monitor attached.
 - **Settings.** The window that opens from the tray edits the configuration. Serval can edit it too, from a schema the host serves, except for the commands that run on the PC.
 
