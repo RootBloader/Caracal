@@ -4,6 +4,15 @@ Caracal is the Windows host for [Serval](https://github.com/RootBloader/Serval),
 
 It runs on 64-bit Windows 10 and 11. Video is encoded on an NVIDIA, Intel or AMD GPU, or in software when none of those work. On Windows 11 23H2 and later it captures the screen with Windows.Graphics.Capture; older versions use Desktop Duplication.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><a href="screenshots/simple.png"><img src="screenshots/simple.png" width="360" alt="Caracal settings window, Simple view"></a><br><b>Simple</b></td>
+    <td align="center"><a href="screenshots/advanced.png"><img src="screenshots/advanced.png" width="360" alt="Caracal settings window, Advanced view"></a><br><b>Advanced</b></td>
+  </tr>
+</table>
+
 ## Installing
 
 Run the installer from the [Releases page](https://github.com/RootBloader/Caracal/releases). It asks for administrator rights and isn't code-signed yet. It registers the service, firewall rules, virtual display driver and that driver's certificate, then starts Caracal and opens its window.
