@@ -387,7 +387,7 @@ namespace audio {
     const std::string &sink = ctx.sink.host.empty() ? config::audio.sink : ctx.sink.host;
     if (!sink.empty()) {
       // Best effort, it's allowed to fail
-      ctx.control->set_sink(sink);
+      ctx.control->restore_sink(sink);
     }
   }
 

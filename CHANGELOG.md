@@ -11,6 +11,7 @@ itself are in its own history.
 - Opening the client microphone no longer delays the start of a stream's audio.
 - A lost client microphone packet is rebuilt from the copy in the next one, and up to 100 ms of lost speech is smoothed over. Duplicate and late packets aren't played twice or out of order.
 - The Steam Streaming Microphone becomes the default recording device when the client starts sending microphone audio. The previous device comes back when the stream ends. If it's disconnected then, or Caracal crashes, it comes back after a later stream or when Caracal next starts, once it's connected.
+- A separate default communications device is kept when a stream ends. It used to be replaced with the default playback device, and still is if it's disconnected then.
 
 ## [2.4.8] - 2026-12-22
 

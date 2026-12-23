@@ -1344,6 +1344,16 @@ namespace platf::audio {
         return -1;
       }
 
+      {
+        std::lock_guard lock {assigned_mutex};
+        if (assigned_device_id.empty()) {
+          endpoint_roles_t roles {policy, device_enum, eRender};
+          host_device_ids = read_roles(roles);
+        }
+        // Set even if a role below fails, because the others still have to be put back.
+        assigned_device_id = *device_id;
+      }
+
       int failure {};
       for (int x = 0; x < (int) ERole_enum_count; ++x) {
         auto status = policy->SetDefaultEndpoint(device_id->c_str(), (ERole) x);
@@ -1365,6 +1375,47 @@ namespace platf::audio {
         assigned_sink = sink;
       }
 
+      return failure;
+    }
+
+    /**
+     * @brief Give each role back the device it had before set_sink().
+     *
+     * A role that was changed since, by hand or by another application, is left alone.
+     * One whose device is gone gets another role's.
+     *
+     * @param sink Used for every role when no previous devices are known.
+     * @return 0 when no role is left on the stream's sink, nonzero otherwise.
+     */
+    int restore_sink(const std::string &sink) override {
+      role_ids_t previous;
+      std::wstring applied;
+      {
+        std::lock_guard lock {assigned_mutex};
+        previous = host_device_ids;
+        applied = assigned_device_id;
+      }
+      if (applied.empty()) {
+        return 0;  // set_sink() never changed a role.
+      }
+      if (previous == role_ids_t {}) {
+        return set_sink(sink);
+      }
+
+      endpoint_roles_t roles {policy, device_enum, eRender};
+      const auto restored = restore_or_share_roles(roles, previous, applied);
+
+      int failure {};
+      for (std::size_t role = 0; role < role_count; ++role) {
+        if (restored.ids[role].empty()) {
+          ++failure;
+        } else if (!restored.pending[role].empty()) {
+          BOOST_LOG(info) << "Playback device ["sv << utf_utils::to_utf8(restored.pending[role]) << "] isn't available, so role ["sv << role << "] gets ["sv << utf_utils::to_utf8(restored.ids[role]) << ']';
+        }
+      }
+      if (failure) {
+        BOOST_LOG(warning) << "Couldn't restore a default playback device for "sv << failure << " of "sv << role_count << " roles"sv;
+      }
       return failure;
     }
 
@@ -1521,56 +1572,21 @@ namespace platf::audio {
       if (!matched_steam) {
         return;
       }
-      auto steam_device_id = matched_steam->second;
+      const auto &steam_device_id = matched_steam->second;
 
-      {
-        // Get the current default audio device (if present)
-        auto current_default_dev = default_device(device_enum);
-        if (!current_default_dev) {
-          return;
+      // Hide the Steam Streaming Speakers for a moment, so Windows picks something else.
+      endpoint_roles_t roles {policy, device_enum, eRender};
+      const bool moved = move_roles_off(roles, steam_device_id, [this, &steam_device_id](bool visible) {
+        auto hr = policy->SetEndpointVisibility(steam_device_id.c_str(), visible ? TRUE : FALSE);
+        if (FAILED(hr)) {
+          BOOST_LOG(warning) << "Failed to "sv << (visible ? "enable"sv : "disable"sv) << " Steam audio device: "sv << util::hex(hr).to_string_view();
+          return false;
         }
-
-        audio::wstring_t current_default_id;
-        current_default_dev->GetId(&current_default_id);
-
-        // If Steam Streaming Speakers are already not default, we're done.
-        if (steam_device_id != current_default_id.get()) {
-          return;
-        }
+        return true;
+      });
+      if (moved) {
+        BOOST_LOG(info) << "Successfully reset default audio device"sv;
       }
-
-      // Disable the Steam Streaming Speakers temporarily to allow the OS to pick a new default.
-      auto hr = policy->SetEndpointVisibility(steam_device_id.c_str(), FALSE);
-      if (FAILED(hr)) {
-        BOOST_LOG(warning) << "Failed to disable Steam audio device: "sv << util::hex(hr).to_string_view();
-        return;
-      }
-
-      // Get the newly selected default audio device
-      auto new_default_dev = default_device(device_enum);
-
-      // Enable the Steam Streaming Speakers again
-      hr = policy->SetEndpointVisibility(steam_device_id.c_str(), TRUE);
-      if (FAILED(hr)) {
-        BOOST_LOG(warning) << "Failed to enable Steam audio device: "sv << util::hex(hr).to_string_view();
-        return;
-      }
-
-      // If there's now no audio device, the Steam Streaming Speakers were the only device available.
-      // There's no other device to set as the default, so just return.
-      if (!new_default_dev) {
-        return;
-      }
-
-      audio::wstring_t new_default_id;
-      new_default_dev->GetId(&new_default_id);
-
-      // Set the new default audio device
-      for (int x = 0; x < (int) ERole_enum_count; ++x) {
-        policy->SetDefaultEndpoint(new_default_id.get(), (ERole) x);
-      }
-
-      BOOST_LOG(info) << "Successfully reset default audio device"sv;
     }
 
 #ifdef STEAM_DRIVER_SUBDIR
@@ -1625,8 +1641,9 @@ namespace platf::audio {
         return false;
       }
 
-      // Get the current default audio device (if present)
-      auto old_default_dev = default_device(device_enum);
+      // Get the current default audio devices (if present)
+      endpoint_roles_t roles {policy, device_enum, eRender};
+      const auto old_default_ids = read_roles(roles);
 
       BOOL reboot_required = FALSE;
       if (!fn_UpdateDriverForPlugAndPlayDevicesW(nullptr, driver.hardware_id, inf_path.c_str(), INSTALLFLAG_FORCE, &reboot_required)) {
@@ -1656,16 +1673,9 @@ namespace platf::audio {
                            << "different one than Caracal writes to."sv;
       }
 
-      // If there was a previous default device, restore that original device as the
-      // default output device just in case installing the new one changed it.
-      if (old_default_dev) {
-        audio::wstring_t old_default_id;
-        old_default_dev->GetId(&old_default_id);
-
-        for (int x = 0; x < (int) ERole_enum_count; ++x) {
-          policy->SetDefaultEndpoint(old_default_id.get(), (ERole) x);
-        }
-      }
+      // If there were previous default devices, restore them as the default output
+      // devices just in case installing the new one changed them.
+      assign_roles(roles, old_default_ids);
 
       if (reboot_required) {
         BOOST_LOG(info) << "Windows wants a reboot to finish installing the "sv << driver.display_name << " driver"sv;
@@ -1720,6 +1730,9 @@ namespace platf::audio {
     policy_t policy;  ///< Windows policy configuration interface used to switch default audio devices.
     audio::device_enum_t device_enum;  ///< Device enumerator used to query and watch audio endpoints.
     std::string assigned_sink;  ///< Virtual sink assigned while Sunshine captures host audio.
+    std::mutex assigned_mutex;  ///< Guards the two below, because every stream's capture thread can call set_sink().
+    std::wstring assigned_device_id;  ///< Device set_sink() last gave the roles.
+    role_ids_t host_device_ids;  ///< Each role's device before set_sink() first changed it.
   };
 }  // namespace platf::audio
 

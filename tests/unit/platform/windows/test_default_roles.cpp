@@ -87,6 +87,48 @@ TEST(DefaultRolesTest, ARoleChangedSinceIsLeftAlone) {
   EXPECT_EQ(roles.ids, (role_ids_t {L"desk", L"speakers", L"headset"}));
 }
 
+TEST(DefaultRolesTest, EachRoleIsReadAndAssignedSeparately) {
+  fake_roles_t roles {separate};
+  EXPECT_EQ(read_roles(roles), separate);
+
+  // Installing a driver can make Windows switch to the new device.
+  roles.ids = {L"new", L"new", L"headset"};
+  assign_roles(roles, separate);
+  EXPECT_EQ(roles.ids, separate);
+  EXPECT_EQ(roles.assignments, 2);
+}
+
+TEST(DefaultRolesTest, OnlyRolesOnTheUnwantedDeviceAreMovedOffIt) {
+  fake_roles_t roles {{borrowed, borrowed, L"headset"}};
+  const bool moved = move_roles_off(roles, borrowed, [&roles](const bool visible) {
+    // Windows takes the device back as soon as it can see it again.
+    roles.ids = visible ? role_ids_t {borrowed, borrowed, L"headset"} : role_ids_t {L"desk", L"desk", L"headset"};
+    return true;
+  });
+  EXPECT_TRUE(moved);
+  EXPECT_EQ(roles.ids, separate);
+}
+
+TEST(DefaultRolesTest, TheOnlyDeviceKeepsItsRoles) {
+  fake_roles_t roles {all_borrowed};
+  const bool moved = move_roles_off(roles, borrowed, [&roles](const bool visible) {
+    roles.ids = visible ? all_borrowed : role_ids_t {};
+    return true;
+  });
+  EXPECT_FALSE(moved);
+  EXPECT_EQ(roles.ids, all_borrowed);
+}
+
+TEST(DefaultRolesTest, ADeviceWithNoRolesIsNeverHidden) {
+  fake_roles_t roles {separate};
+  int calls = 0;
+  EXPECT_FALSE(move_roles_off(roles, borrowed, [&calls](bool) {
+    ++calls;
+    return true;
+  }));
+  EXPECT_EQ(calls, 0);
+}
+
 TEST(DefaultRolesTest, ADeviceThatIsGoneIsStillOwed) {
   fake_roles_t roles {all_borrowed};
   roles.unplugged = {L"headset"};
@@ -100,6 +142,43 @@ TEST(DefaultRolesTest, ARoleThatHadNoDeviceIsLeftAlone) {
   fake_roles_t roles {all_borrowed};
   EXPECT_EQ(restore_roles(roles, {L"desk", L"", L"desk"}, borrowed).count, 2u);
   EXPECT_EQ(roles.ids, (role_ids_t {L"desk", borrowed, L"desk"}));
+}
+
+TEST(DefaultRolesTest, APlaybackRoleWhoseDeviceIsGoneSharesTheConsoleDevice) {
+  fake_roles_t roles {all_borrowed};
+  roles.unplugged = {L"headset"};
+  const auto restored = restore_or_share_roles(roles, separate, borrowed);
+  EXPECT_EQ(roles.ids, (role_ids_t {L"desk", L"desk", L"desk"}));
+  EXPECT_EQ(restored.ids, roles.ids);
+  EXPECT_EQ(restored.pending, (role_ids_t {L"", L"", L"headset"}));
+}
+
+TEST(DefaultRolesTest, PlaybackSharesWhicheverDeviceIsLeft) {
+  fake_roles_t roles {all_borrowed};
+  roles.unplugged = {L"desk"};
+  restore_or_share_roles(roles, separate, borrowed);
+  EXPECT_EQ(roles.ids, (role_ids_t {L"headset", L"headset", L"headset"}));
+
+  // One picked during the stream counts too.
+  roles.ids = {L"studio", borrowed, borrowed};
+  roles.unplugged = {L"desk", L"headset"};
+  restore_or_share_roles(roles, separate, borrowed);
+  EXPECT_EQ(roles.ids, (role_ids_t {L"studio", L"studio", L"studio"}));
+}
+
+TEST(DefaultRolesTest, PlaybackWithNoDeviceLeftIsReported) {
+  fake_roles_t roles {all_borrowed};
+  roles.unplugged = {L"desk", L"headset"};
+  const auto restored = restore_or_share_roles(roles, separate, borrowed);
+  EXPECT_EQ(restored.ids, role_ids_t {});
+  EXPECT_EQ(restored.count, 0u);
+  EXPECT_EQ(roles.ids, all_borrowed);
+}
+
+TEST(DefaultRolesTest, APlaybackRoleThatHadTheDeviceBeforeKeepsIt) {
+  fake_roles_t roles {all_borrowed};
+  restore_or_share_roles(roles, {L"desk", L"desk", borrowed}, borrowed);
+  EXPECT_EQ(roles.ids, (role_ids_t {L"desk", L"desk", borrowed}));
 }
 
 TEST(RoleTakeoverTest, EveryRoleIsBorrowedAndGivenBack) {

@@ -9,8 +9,10 @@
 #pragma once
 
 // standard includes
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -69,10 +71,57 @@ namespace platf::audio {
   }
 
   /**
+   * @brief Give each role its own device, where it doesn't have it already.
+   *
+   * @param roles Default devices to change.
+   * @param ids Device for each role; a role with an empty one is left alone.
+   */
+  inline void assign_roles(default_roles_t &roles, const role_ids_t &ids) {
+    for (std::size_t role = 0; role < role_count; ++role) {
+      if (!ids[role].empty() && roles.current(role) != ids[role]) {
+        roles.assign(role, ids[role]);
+      }
+    }
+  }
+
+  /**
+   * @brief Move the roles off a device and onto whatever Windows picks without it.
+   *
+   * Roles that have another device keep it.
+   *
+   * @param roles Default devices to change.
+   * @param unwanted Device to move off.
+   * @param set_visible Hides the device from Windows or shows it again, and returns
+   *        whether it could.
+   * @return `true` when a role was moved.
+   */
+  inline bool move_roles_off(default_roles_t &roles, const std::wstring &unwanted, const std::function<bool(bool visible)> &set_visible) {
+    auto wanted = read_roles(roles);
+    if (std::find(wanted.begin(), wanted.end(), unwanted) == wanted.end() || !set_visible(false)) {
+      return false;
+    }
+    const auto picked = read_roles(roles);
+    if (!set_visible(true)) {
+      return false;
+    }
+
+    bool moved = false;
+    for (std::size_t role = 0; role < role_count; ++role) {
+      if (wanted[role] == unwanted) {
+        // Empty when there is no other device to move to.
+        wanted[role] = picked[role];
+        moved = moved || !picked[role].empty();
+      }
+    }
+    assign_roles(roles, wanted);
+    return moved;
+  }
+
+  /**
    * @brief What became of the roles restore_roles() was asked to put back.
    */
   struct restored_roles_t {
-    role_ids_t ids;  ///< Device each role ended up with; empty when it had to stay as it was.
+    role_ids_t ids;  ///< Device each role ended up with; empty when it couldn't be given one.
     role_ids_t pending;  ///< Device each role is still owed; empty when it's owed none.
     std::size_t count = 0;  ///< Roles that were put back.
   };
@@ -108,6 +157,37 @@ namespace platf::audio {
         ++result.count;
       } else {
         result.pending[role] = id;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * @brief Put playback roles back, and let one whose device is gone share another role's.
+   *
+   * A role left on the stream's device plays where nobody hears it. It gets the first
+   * device any role ended up with instead, in the order console, multimedia,
+   * communications.
+   *
+   * @param roles Default devices to change.
+   * @param previous Device to put back in each role.
+   * @param applied Device the roles were given.
+   * @return What was put back. A role that shares a device has one in `ids` and its own in `pending`.
+   */
+  inline restored_roles_t restore_or_share_roles(default_roles_t &roles, const role_ids_t &previous, const std::wstring &applied) {
+    auto result = restore_roles(roles, previous, applied);
+    const auto found = std::find_if(result.ids.begin(), result.ids.end(), [&applied](const std::wstring &id) {
+      return !id.empty() && id != applied;
+    });
+    if (found == result.ids.end()) {
+      return result;
+    }
+
+    const auto shared = *found;
+    for (std::size_t role = 0; role < role_count; ++role) {
+      if (result.ids[role].empty() && roles.assign(role, shared)) {
+        result.ids[role] = shared;
+        ++result.count;
       }
     }
     return result;
