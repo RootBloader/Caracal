@@ -70,6 +70,60 @@ namespace {
     bool writable = true;
   };
 
+  /**
+   * @brief The unwanted device, and how the roles follow it when it's hidden and shown.
+   */
+  struct fake_visibility_t: device_visibility_t {
+    fake_visibility_t(fake_roles_t &roles, role_ids_t without):
+        roles {roles},
+        with {roles.ids},
+        without {std::move(without)} {
+    }
+
+    std::optional<bool> visible() override {
+      return recorded && present ? std::optional {shown} : std::nullopt;
+    }
+
+    bool set_visible(const bool visible) override {
+      ++calls;
+      if (visible ? failing_shows > 0 : hide_fails) {
+        failing_shows -= visible;
+        return false;
+      }
+      recorded_when_hidden = visible ? recorded_when_hidden : recorded;
+      shown = visible;
+      // Windows takes the device back as soon as it can see it again.
+      roles.ids = visible ? with : without;
+      return true;
+    }
+
+    bool record() override {
+      recorded = recorded || writable;
+      return writable;
+    }
+
+    void clear() override {
+      recorded = false;
+    }
+
+    void wait() override {
+      ++waits;
+    }
+
+    fake_roles_t &roles;
+    role_ids_t with;
+    role_ids_t without;
+    bool shown = true;
+    bool present = true;
+    bool recorded = false;
+    bool recorded_when_hidden = false;
+    bool writable = true;
+    bool hide_fails = false;
+    int failing_shows = 0;
+    int calls = 0;
+    int waits = 0;
+  };
+
   const std::wstring borrowed = L"virtual";
   const role_ids_t all_borrowed {borrowed, borrowed, borrowed};
   const role_ids_t separate {L"desk", L"desk", L"headset"};
@@ -100,33 +154,109 @@ TEST(DefaultRolesTest, EachRoleIsReadAndAssignedSeparately) {
 
 TEST(DefaultRolesTest, OnlyRolesOnTheUnwantedDeviceAreMovedOffIt) {
   fake_roles_t roles {{borrowed, borrowed, L"headset"}};
-  const bool moved = move_roles_off(roles, borrowed, [&roles](const bool visible) {
-    // Windows takes the device back as soon as it can see it again.
-    roles.ids = visible ? role_ids_t {borrowed, borrowed, L"headset"} : role_ids_t {L"desk", L"desk", L"headset"};
-    return true;
-  });
-  EXPECT_TRUE(moved);
+  fake_visibility_t device {roles, {L"desk", L"desk", L"headset"}};
+  EXPECT_TRUE(move_roles_off(roles, borrowed, device));
   EXPECT_EQ(roles.ids, separate);
 }
 
 TEST(DefaultRolesTest, TheOnlyDeviceKeepsItsRoles) {
   fake_roles_t roles {all_borrowed};
-  const bool moved = move_roles_off(roles, borrowed, [&roles](const bool visible) {
-    roles.ids = visible ? all_borrowed : role_ids_t {};
-    return true;
-  });
-  EXPECT_FALSE(moved);
+  fake_visibility_t device {roles, {}};
+  EXPECT_FALSE(move_roles_off(roles, borrowed, device));
   EXPECT_EQ(roles.ids, all_borrowed);
 }
 
 TEST(DefaultRolesTest, ADeviceWithNoRolesIsNeverHidden) {
   fake_roles_t roles {separate};
-  int calls = 0;
-  EXPECT_FALSE(move_roles_off(roles, borrowed, [&calls](bool) {
-    ++calls;
-    return true;
-  }));
-  EXPECT_EQ(calls, 0);
+  fake_visibility_t device {roles, {}};
+  EXPECT_FALSE(move_roles_off(roles, borrowed, device));
+  EXPECT_EQ(device.calls, 0);
+  EXPECT_FALSE(device.recorded);
+}
+
+TEST(HiddenDeviceTest, ItIsRecordedBeforeItIsHidden) {
+  fake_roles_t roles {all_borrowed};
+  fake_visibility_t device {roles, separate};
+  EXPECT_TRUE(move_roles_off(roles, borrowed, device));
+  EXPECT_TRUE(device.recorded_when_hidden);
+  EXPECT_TRUE(device.shown);
+  EXPECT_FALSE(device.recorded);
+  EXPECT_EQ(device.waits, 0);
+}
+
+TEST(HiddenDeviceTest, ItIsNotHiddenWithoutARecord) {
+  fake_roles_t roles {all_borrowed};
+  fake_visibility_t device {roles, separate};
+  device.writable = false;
+  EXPECT_FALSE(move_roles_off(roles, borrowed, device));
+  EXPECT_EQ(device.calls, 0);
+  EXPECT_EQ(roles.ids, all_borrowed);
+}
+
+TEST(HiddenDeviceTest, ShowingItIsTriedAgain) {
+  fake_roles_t roles {all_borrowed};
+  fake_visibility_t device {roles, separate};
+  device.failing_shows = show_attempts - 1;
+  EXPECT_TRUE(move_roles_off(roles, borrowed, device));
+  EXPECT_TRUE(device.shown);
+  EXPECT_FALSE(device.recorded);
+  EXPECT_EQ(device.waits, show_attempts - 1);
+  EXPECT_EQ(roles.ids, separate);
+}
+
+TEST(HiddenDeviceTest, TheNextStartShowsItWhenEveryAttemptFails) {
+  fake_roles_t roles {all_borrowed};
+  fake_visibility_t device {roles, separate};
+  device.failing_shows = show_attempts;
+  EXPECT_FALSE(move_roles_off(roles, borrowed, device));
+  EXPECT_FALSE(device.shown);
+  EXPECT_TRUE(device.recorded);
+
+  EXPECT_TRUE(show_if_left_hidden(device));
+  EXPECT_TRUE(device.shown);
+  EXPECT_FALSE(device.recorded);
+}
+
+TEST(HiddenDeviceTest, ItIsShownEvenIfHidingItReportedAFailure) {
+  fake_roles_t roles {all_borrowed};
+  fake_visibility_t device {roles, separate};
+  device.hide_fails = true;
+  EXPECT_FALSE(move_roles_off(roles, borrowed, device));
+  EXPECT_EQ(device.calls, 2);
+  EXPECT_FALSE(device.recorded);
+}
+
+TEST(HiddenDeviceTest, ItStaysRecordedWhileItCannotBeShown) {
+  fake_roles_t roles {separate};
+  fake_visibility_t device {roles, separate};
+  device.shown = false;
+  device.recorded = true;
+  device.failing_shows = show_attempts;
+  EXPECT_FALSE(show_if_left_hidden(device));
+  EXPECT_TRUE(device.recorded);
+
+  // Its driver is being installed again, for example.
+  device.present = false;
+  EXPECT_TRUE(show_if_left_hidden(device));
+  EXPECT_TRUE(device.recorded);
+}
+
+TEST(HiddenDeviceTest, ADeviceDisabledByHandIsLeftAlone) {
+  fake_roles_t roles {separate};
+  fake_visibility_t device {roles, separate};
+  device.shown = false;
+  EXPECT_TRUE(show_if_left_hidden(device));
+  EXPECT_FALSE(device.shown);
+  EXPECT_EQ(device.calls, 0);
+}
+
+TEST(HiddenDeviceTest, ARecordOfAVisibleDeviceIsDropped) {
+  fake_roles_t roles {separate};
+  fake_visibility_t device {roles, separate};
+  device.recorded = true;
+  EXPECT_TRUE(show_if_left_hidden(device));
+  EXPECT_FALSE(device.recorded);
+  EXPECT_EQ(device.calls, 0);
 }
 
 TEST(DefaultRolesTest, ADeviceThatIsGoneIsStillOwed) {

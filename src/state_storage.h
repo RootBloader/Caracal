@@ -213,4 +213,24 @@ namespace statefile {
    */
   void clear_recording_default_undo();
 
+  /**
+   * @brief Record in caracal_state.json that the Steam Streaming Speakers are about to be hidden.
+   * @param endpoint_id UTF-8 endpoint ID of the speakers.
+   * @return Whether the record is on disk; see save_sdr_white_undo.
+   */
+  bool save_hidden_speakers(const std::string &endpoint_id);
+
+  /**
+   * @brief Read back the speakers this or an earlier run hid and hasn't shown again.
+   * @return Their endpoint ID, or empty when nothing is outstanding or the file can't be read.
+   */
+  std::string load_hidden_speakers();
+
+  /**
+   * @brief Forget the hidden speakers, once they are visible.
+   *
+   * A failed write is logged, not thrown; see clear_sdr_white_undo.
+   */
+  void clear_hidden_speakers();
+
 }  // namespace statefile
