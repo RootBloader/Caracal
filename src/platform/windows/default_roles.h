@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -85,23 +84,107 @@ namespace platf::audio {
   }
 
   /**
+   * @brief Hides one device from Windows and shows it again.
+   *
+   * Windows keeps a device hidden across restarts, and a search for active devices doesn't
+   * find it. The record says that Caracal hid it, so a later start can show it again and
+   * leave alone a device that was disabled by hand.
+   */
+  class device_visibility_t {
+  public:
+    virtual ~device_visibility_t() = default;
+
+    /**
+     * @brief Whether Windows shows the recorded device.
+     *
+     * @return Empty when there is no record, or the device isn't there to ask about.
+     */
+    virtual std::optional<bool> visible() = 0;
+
+    /**
+     * @brief Hide the device or show it.
+     *
+     * @param visible Whether to show it.
+     * @return `true` when Windows accepted it.
+     */
+    virtual bool set_visible(bool visible) = 0;
+
+    /**
+     * @brief Record that the device is about to be hidden.
+     *
+     * @return `true` when the record would survive a crash.
+     */
+    virtual bool record() = 0;
+
+    /**
+     * @brief Drop the record.
+     */
+    virtual void clear() = 0;
+
+    /**
+     * @brief Wait before the next attempt to show the device.
+     */
+    virtual void wait() = 0;
+  };
+
+  constexpr int show_attempts = 3;  ///< Times show_again() tries.
+
+  /**
+   * @brief Show a device again, and drop its record once it is.
+   *
+   * @param device Device to show.
+   * @return `false` when it's still hidden. The record stays for the next start.
+   */
+  inline bool show_again(device_visibility_t &device) {
+    for (int attempt = 0; attempt < show_attempts; ++attempt) {
+      if (attempt > 0) {
+        device.wait();
+      }
+      if (device.set_visible(true)) {
+        device.clear();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * @brief Show a device that an earlier run hid and never showed again.
+   *
+   * @param device Device in the record.
+   * @return `false` when it's still hidden.
+   */
+  inline bool show_if_left_hidden(device_visibility_t &device) {
+    const auto visible = device.visible();
+    if (!visible) {
+      return true;
+    }
+    if (*visible) {
+      device.clear();
+      return true;
+    }
+    return show_again(device);
+  }
+
+  /**
    * @brief Move the roles off a device and onto whatever Windows picks without it.
    *
    * Roles that have another device keep it.
    *
    * @param roles Default devices to change.
    * @param unwanted Device to move off.
-   * @param set_visible Hides the device from Windows or shows it again, and returns
-   *        whether it could.
+   * @param visibility Hides that device and shows it again.
    * @return `true` when a role was moved.
    */
-  inline bool move_roles_off(default_roles_t &roles, const std::wstring &unwanted, const std::function<bool(bool visible)> &set_visible) {
+  inline bool move_roles_off(default_roles_t &roles, const std::wstring &unwanted, device_visibility_t &visibility) {
     auto wanted = read_roles(roles);
-    if (std::find(wanted.begin(), wanted.end(), unwanted) == wanted.end() || !set_visible(false)) {
+    if (std::find(wanted.begin(), wanted.end(), unwanted) == wanted.end() || !visibility.record()) {
       return false;
     }
+    const bool hidden = visibility.set_visible(false);
     const auto picked = read_roles(roles);
-    if (!set_visible(true)) {
+    // Even when hiding it failed, in case Windows hid it anyway.
+    if (!show_again(visibility) || !hidden) {
       return false;
     }
 

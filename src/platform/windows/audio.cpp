@@ -14,6 +14,7 @@
 #include <exception>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <system_error>
@@ -1176,6 +1177,71 @@ namespace platf::audio {
   };
 
   /**
+   * @brief Hides the Steam Streaming Speakers through COM, with the record in the state file.
+   */
+  class endpoint_visibility_t: public device_visibility_t {
+  public:
+    /**
+     * @brief Use an audio control's interfaces, which have to outlive this object.
+     *
+     * @param policy Policy interface that hides and shows devices.
+     * @param device_enum Enumerator that reads their state.
+     * @param id Endpoint ID of the speakers, or empty when there is no record.
+     */
+    endpoint_visibility_t(policy_t &policy, device_enum_t &device_enum, std::wstring id):
+        policy {policy},
+        device_enum {device_enum},
+        id {std::move(id)} {
+    }
+
+    std::optional<bool> visible() override {
+      device_t device;
+      DWORD state = 0;
+      if (id.empty() || FAILED(device_enum->GetDevice(id.c_str(), &device)) || !device || FAILED(device->GetState(&state))) {
+        return std::nullopt;
+      }
+      switch (state) {
+        case DEVICE_STATE_ACTIVE:
+          return true;
+        case DEVICE_STATE_DISABLED:
+          return false;
+        default:
+          return std::nullopt;  // Its driver or its hardware is gone.
+      }
+    }
+
+    bool set_visible(bool visible) override {
+      const auto status = policy->SetEndpointVisibility(id.c_str(), visible ? TRUE : FALSE);
+      if (FAILED(status)) {
+        BOOST_LOG(warning) << "Couldn't "sv << (visible ? "enable"sv : "disable"sv) << " the Steam Streaming Speakers: 0x"sv << util::hex(status).to_string_view();
+        return false;
+      }
+      return true;
+    }
+
+    bool record() override {
+      if (!statefile::save_hidden_speakers(utf_utils::to_utf8(id))) {
+        BOOST_LOG(warning) << "Couldn't save that the Steam Streaming Speakers are about to be disabled, so they stay the default device"sv;
+        return false;
+      }
+      return true;
+    }
+
+    void clear() override {
+      statefile::clear_hidden_speakers();
+    }
+
+    void wait() override {
+      std::this_thread::sleep_for(250ms);
+    }
+
+  private:
+    policy_t &policy;
+    device_enum_t &device_enum;
+    std::wstring id;
+  };
+
+  /**
    * @brief Platform audio controller that manages sinks and microphone capture.
    */
   class audio_control_t: public ::platf::audio_control_t {
@@ -1661,6 +1727,13 @@ namespace platf::audio {
      * @brief Resets the default audio device from Steam Streaming Speakers.
      */
     void reset_default_device() {
+      // An earlier run can have stopped before it showed them again.
+      endpoint_visibility_t left_hidden {policy, device_enum, utf_utils::from_utf8(statefile::load_hidden_speakers())};
+      if (!show_if_left_hidden(left_hidden)) {
+        BOOST_LOG(warning) << "The Steam Streaming Speakers are still disabled. Caracal tries again at its next start"sv;
+        return;
+      }
+
       auto matched_steam = find_device_id(match_steam_speakers());
       if (!matched_steam) {
         return;
@@ -1669,15 +1742,8 @@ namespace platf::audio {
 
       // Hide the Steam Streaming Speakers for a moment, so Windows picks something else.
       endpoint_roles_t roles {policy, device_enum, eRender};
-      const bool moved = move_roles_off(roles, steam_device_id, [this, &steam_device_id](bool visible) {
-        auto hr = policy->SetEndpointVisibility(steam_device_id.c_str(), visible ? TRUE : FALSE);
-        if (FAILED(hr)) {
-          BOOST_LOG(warning) << "Failed to "sv << (visible ? "enable"sv : "disable"sv) << " Steam audio device: "sv << util::hex(hr).to_string_view();
-          return false;
-        }
-        return true;
-      });
-      if (moved) {
+      endpoint_visibility_t visibility {policy, device_enum, steam_device_id};
+      if (move_roles_off(roles, steam_device_id, visibility)) {
         BOOST_LOG(info) << "Successfully reset default audio device"sv;
       }
     }
