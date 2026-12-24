@@ -5,6 +5,8 @@ itself are in its own history.
 
 ## [Unreleased]
 
+## [2.4.9] - 2026-12-24
+
 - NVIDIA cards with two or more encoders split each HEVC or AV1 frame between them by default. On an RTX 4080 SUPER at 3440x1440 & 240 fps, the host's part of the delay fell from 4.1 to 2.7 ms. To go back, set NVIDIA Split Encoding to driver_decides.
 - Normal quality 7.1 audio plays the subwoofer and both side channels through the correct speakers. The three were swapped with each other.
 - Continuous audio sends silence at normal speed while nothing plays. It sent one packet every 100 ms.
