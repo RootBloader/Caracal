@@ -172,7 +172,7 @@ namespace config_schema {
       {.name = "nvenc_spatial_aq", .type = "bool", .group = "encoder_nvenc", .effect = next_stream, .default_value = false},
       {.name = "nvenc_twopass", .type = "enum", .group = "encoder_nvenc", .effect = next_stream, .values = {"disabled", "quarter_res", "full_res"}, .default_value = "disabled"},
       {.name = "nvenc_h264_cavlc", .type = "bool", .group = "encoder_nvenc", .effect = next_stream, .default_value = false},
-      {.name = "nvenc_split_encode", .type = "enum", .group = "encoder_nvenc", .effect = next_stream, .values = {"disabled", "driver_decides", "enabled"}, .default_value = "driver_decides"},
+      {.name = "nvenc_split_encode", .type = "enum", .group = "encoder_nvenc", .effect = next_stream, .values = {"disabled", "driver_decides", "enabled"}, .default_value = "enabled"},
       {.name = "nvenc_realtime_hags", .type = "bool", .group = "encoder_nvenc", .effect = next_stream, .default_value = true},
       {.name = "nvenc_opengl_vulkan_on_dxgi", .type = "bool", .group = "encoder_nvenc", .effect = next_stream, .default_value = true},
       {.name = "nvenc_latency_over_power", .type = "bool", .group = "encoder_nvenc", .effect = next_stream, .default_value = true},

@@ -100,7 +100,7 @@ namespace config {
         return force_enabled;
       }
       BOOST_LOG(warning) << "config: unknown nvenc_split_encode value: " << preset;
-      return driver_decides;
+      return force_enabled;
     }
 
   }  // namespace nv

@@ -69,7 +69,11 @@ namespace nvenc {
     bool insert_filler_data = false;  ///< Insert filler data to maintain bitrate constraints.
 
     // Enable split-frame encoding if the gpu has multiple NVENC hardware clusters
-    nvenc_split_frame_encoding split_frame_encoding = nvenc_split_frame_encoding::driver_decides;  ///< Split frame encoding.
+    //
+    // On by default. Left to the driver, HEVC frames under 2112 pixels tall are never split.
+    // Measured on a 4080 SUPER, 3440x1440 10-bit 4:4:4 at 240 fps and 259 Mbps, splitting cut
+    // the host's time per frame from 4.1 to 2.7 ms.
+    nvenc_split_frame_encoding split_frame_encoding = nvenc_split_frame_encoding::force_enabled;  ///< Split frame encoding.
   };
 
 }  // namespace nvenc
