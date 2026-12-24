@@ -244,7 +244,7 @@ public static class RowCatalog
         ["nvenc_spatial_aq"] = "Moves bits toward the busiest areas of each frame, such as foliage or crowds.",
         ["nvenc_twopass"] = "Analyzes each frame before encoding it so bits land where they show. quarter_res analyzes a shrunk copy; full_res analyzes the whole frame.",
         ["nvenc_h264_cavlc"] = "Encodes H.264 with the older CAVLC entropy coder instead of CABAC, which compresses worse and decodes on older hardware.",
-        ["nvenc_split_encode"] = "Spreads one frame across several NVENC engines on cards that have more than one. driver_decides lets NVIDIA pick per resolution.",
+        ["nvenc_split_encode"] = "Spreads one frame across several NVENC engines on cards that have more than one. driver_decides leaves it to NVIDIA, which only splits HEVC frames at least 2112 pixels tall.",
         ["nvenc_realtime_hags"] = "Runs the encoder at realtime GPU priority while Windows hardware-accelerated GPU scheduling is on, so a maxed-out GPU still encodes on time.",
         ["nvenc_opengl_vulkan_on_dxgi"] = "Routes OpenGL and Vulkan games through DXGI so they capture the way DirectX games do.",
         ["nvenc_latency_over_power"] = "Holds GPU clocks up between frames rather than dropping them to save power.",

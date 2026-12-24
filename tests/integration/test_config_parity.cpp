@@ -246,6 +246,10 @@ TEST_F(ConfigParityTest, StreamingDefaultsStayAligned) {
   EXPECT_NE(schema.find(R"(.name = "nvenc_twopass", .type = "enum", .group = "encoder_nvenc", .effect = next_stream, .values = {"disabled", "quarter_res", "full_res"}, .default_value = "disabled")"), std::string::npos);
   EXPECT_NE(read_source("src/nvenc/nvenc_config.h").find("two_pass = nvenc_two_pass::disabled"), std::string::npos);
 
+  // nvenc_split_encode's runtime default is in the same two places.
+  EXPECT_NE(schema.find(R"(.name = "nvenc_split_encode", .type = "enum", .group = "encoder_nvenc", .effect = next_stream, .values = {"disabled", "driver_decides", "enabled"}, .default_value = "enabled")"), std::string::npos);
+  EXPECT_NE(read_source("src/nvenc/nvenc_config.h").find("split_frame_encoding = nvenc_split_frame_encoding::force_enabled"), std::string::npos);
+
   // capture carries no compile-time default on purpose: an absent default is what makes a
   // client render the empty value as "Automatic" rather than a blank row, and it is also
   // what keeps wgc_requested false in platf::display() so a failed WGC helper still falls
