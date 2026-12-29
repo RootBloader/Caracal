@@ -5,6 +5,8 @@ itself are in its own history.
 
 ## [Unreleased]
 
+- The installer is 16 MB smaller & an install takes 44 MB less space. `Caracal.exe` & the four tools no longer carry the debug info that came with the prebuilt FFmpeg & MSYS2 libraries. `Caracal.exe` went from 66 to 49 MB.
+
 ## [2.5.0] - 2026-12-28
 
 - The install folder has 11 entries instead of 265 & is 16 MB smaller. The settings window's .NET runtime moved into `app\`. The 13 folders of translated .NET messages & the unused batch files in `scripts\` are gone. Installing over an older version removes its copies of those files, whichever folder it's in.

@@ -4,6 +4,12 @@ enable_language(RC)
 set(CMAKE_RC_COMPILER windres)
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -static")
 
+# The prebuilt FFmpeg archive and MSYS2's static libraries carry DWARF debug
+# info: 44 MB across Caracal.exe and the four tools in 2.5.0. Caracal's own
+# sources compile without -g and nothing reads DWARF at runtime, so Release
+# links drop it. The COFF symbol table stays, so gdb still shows function names.
+set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} -Wl,--strip-debug")
+
 # gcc complains about misleading indentation in some mingw includes
 list(APPEND SUNSHINE_COMPILE_OPTIONS -Wno-misleading-indentation)
 
