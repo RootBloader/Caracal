@@ -61,12 +61,14 @@ Install [MSYS2](https://www.msys2.org) and the .NET 8 SDK. Then, in an MSYS2 UCR
 
 ```bash
 pacman -S git mingw-w64-ucrt-x86_64-{boost,cmake,cppwinrt,curl-winssl,MinHook,miniupnpc,onevpl,openssl,opus,toolchain}
-git clone --recurse-submodules https://github.com/RootBloader/Caracal.git
+git clone https://github.com/RootBloader/Caracal.git
 cd Caracal
+git submodule update --init
+git -C third-party/moonlight-common-c submodule update --init
 ./build.sh --installer
 ```
 
-The installer goes to `build/cpack_artifacts`. Leave out `--installer` to build only the host and settings window, and add `--debug` for a debug build. The first build downloads FFmpeg and the ViGEmBus installer from GitHub. Build numbers start at 3447 and increase with each commit. Use a full clone or the release’s `-src.tar.gz` archive, which includes the build number in `CARACAL_BUILD`.
+moonlight-common-c is the only submodule whose own submodules, ENet and nanors, are part of the build, so leave out `--recursive`. The installer goes to `build/cpack_artifacts`. Leave out `--installer` to build only the host and settings window, and add `--debug` for a debug build. The first build downloads FFmpeg and the ViGEmBus installer from GitHub. Build numbers start at 3447 and increase with each commit. Use a full clone or the release’s `-src.tar.gz` archive, which includes the build number in `CARACAL_BUILD`.
 
 After a build, `./test.sh` builds and runs the tests.
 

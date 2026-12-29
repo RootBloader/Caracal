@@ -1,5 +1,3 @@
-# ensure Linux specific files are checked out with LF line endings
-Dockerfile text eol=lf
-*.dockerfile text eol=lf
-*flatpak-lint-*.json text eol=lf
+# Shell scripts run in MSYS2 bash, which reads the CR of a CRLF line ending as
+# part of the command
 *.sh text eol=lf

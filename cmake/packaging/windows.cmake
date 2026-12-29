@@ -18,7 +18,7 @@ foreach(library IN ITEMS
             "${CMAKE_SOURCE_DIR}/third-party/${library}/LICENSE.txt"
             "${CMAKE_SOURCE_DIR}/third-party/${library}/License.txt")
     if(NOT library_license)
-        message(FATAL_ERROR "third-party/${library} has no license file. Run git submodule update --init --recursive.")
+        message(FATAL_ERROR "third-party/${library} has no license file. Run git submodule update --init.")
     endif()
     list(GET library_license 0 library_license)
     install(FILES "${library_license}"

@@ -8,14 +8,12 @@
  */
 
 #include "src/clipboard.h"
-#ifdef _WIN32
-  #include "src/platform/windows/clipboard_formats.h"
+#include "src/platform/windows/clipboard_formats.h"
 
-  // clang-format off
-  #include <winsock2.h>
-  #include <windows.h>
-  // clang-format on
-#endif
+// clang-format off
+#include <winsock2.h>
+#include <windows.h>
+// clang-format on
 
 #include <algorithm>
 #include <cstring>
@@ -763,7 +761,6 @@ TEST_F(RichClipboardTest, ARichCopyWindowsRefusedSpendsNoSequence) {
   EXPECT_EQ(sink->at(0).sequence, 1u);
 }
 
-#ifdef _WIN32
 // MARK: - Windows clipboard formats
 
 namespace {
@@ -863,4 +860,3 @@ TEST(ClipboardFormats, OnlyLocalAddressesAreFollowedIntoCopiedHtml) {
   EXPECT_EQ(platf::clipboard_formats::inline_local_images(disguised, 1 << 20), 0u);
   std::filesystem::remove_all(folder);
 }
-#endif

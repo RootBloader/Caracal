@@ -23,15 +23,13 @@
 #include <tuple>
 #include <vector>
 
-#ifdef _WIN32
-  #ifndef NOMINMAX
-    #define NOMINMAX
-  #endif
-  // clang-format off
-  #include <winsock2.h>
-  #include <windows.h>
-  // clang-format on
+#ifndef NOMINMAX
+  #define NOMINMAX
 #endif
+// clang-format off
+#include <winsock2.h>
+#include <windows.h>
+// clang-format on
 
 using namespace std::chrono_literals;
 
@@ -296,7 +294,6 @@ namespace {
     EXPECT_EQ(cut, std::string(179, 'a'));
   }
 
-#ifdef _WIN32
   /// The path with the `\\?\` prefix, which every Win32 call accepts at any
   /// length.
   std::filesystem::path unlimited(const std::filesystem::path &path) {
@@ -442,7 +439,6 @@ namespace {
     ASSERT_TRUE(crate::read_range(deep->transfer_id, 0, 5, bytes));
     EXPECT_EQ(bytes, "bytes");
   }
-#endif
 
   // MARK: - Sets
 

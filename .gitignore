@@ -12,13 +12,7 @@
 *.pch
 
 # Compiled Dynamic libraries
-*.so
-*.dylib
 *.dll
-
-# Fortran module files
-*.mod
-*.smod
 
 # Compiled Static libraries
 *.lai
@@ -34,20 +28,6 @@
 # build directories
 build/
 cmake-*/
-docs/doxyconfig*
-
-# npm
-node_modules/
-
-# Translations
-*.mo
-*.pot
-
-# Python
-*.egg-info/
-*.pyc
-.venv/
-venv/
 
 # Third-party virtual display driver payload, vendored deliberately: same
 # catalog, same interface GUID, same driver identity libvirtualdisplay

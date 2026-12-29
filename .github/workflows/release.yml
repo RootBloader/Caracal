@@ -52,13 +52,15 @@ jobs:
           grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md" || fail "The $version section in CHANGELOG.md is empty."
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # GitHub's own source archives leave out the submodules.
+      # GitHub's own source archives leave out the submodules. Of the nested
+      # ones, the build only uses moonlight-common-c's ENet and nanors.
       - name: Pack the source with submodules
         if: steps.check.outputs.version
         env:
           VERSION: ${{ steps.check.outputs.version }}
         run: |
-          git submodule -q update --init --recursive --depth=1
+          git submodule -q update --init --depth=1
+          git -C third-party/moonlight-common-c submodule -q update --init --depth=1
           source cmake/prep/build-version.sh
           echo "$COUNT" > CARACAL_BUILD
           tar --exclude-vcs -czf "$RUNNER_TEMP/Caracal-$VERSION-src.tar.gz" -C .. "$(basename "$PWD")"

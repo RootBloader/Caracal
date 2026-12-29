@@ -19,7 +19,7 @@
 // Test data structure for parameterized testing
 struct ExternalCommandTestData {
   std::string command;
-  std::string platform;  // "windows", "linux", "macos", or "all"
+  std::string platform;  // "windows" or "all"
   bool should_succeed;
   std::string description;
   std::string working_directory;  // Optional: if empty, uses SUNSHINE_SOURCE_DIR
@@ -41,13 +41,7 @@ class ExternalCommandTest: public BaseTest, public ::testing::WithParamInterface
 protected:
   void SetUp() override {
     BaseTest::SetUp();
-    if constexpr (IS_WINDOWS) {
-      current_platform = "windows";
-    } else if constexpr (IS_MACOS) {
-      current_platform = "macos";
-    } else if constexpr (IS_LINUX) {
-      current_platform = "linux";
-    }
+    current_platform = "windows";
   }
 
   [[nodiscard]] bool shouldRunOnCurrentPlatform(const std::string_view &test_platform) const {
@@ -143,30 +137,24 @@ TEST_P(ExternalCommandTest, RunExternalCommand) {
   }
 }
 
-// Platform-specific command strings
-constexpr auto SIMPLE_COMMAND = IS_WINDOWS ? "where cmd" : "which sh";
-
-// The udev rules case lived here. It verified a Linux input rules file that this
-// fork no longer ships, on a platform it no longer builds for.
-#define UDEV_TESTS
+constexpr auto SIMPLE_COMMAND = "where cmd";
 
 // Test data
 INSTANTIATE_TEST_SUITE_P(
   ExternalCommands,
   ExternalCommandTest,
   ::testing::Values(
-    UDEV_TESTS
-      // Cross-platform tests with xfail on Windows CI
-      ExternalCommandTestData {
-        SIMPLE_COMMAND,
-        "all",
-        true,
-        "Simple command test",
-        "",  // working_directory
-        IS_WINDOWS,  // xfail_condition
-        "Simple command test fails on Windows CI environment"  // xfail_reason
-      },
-    // Cross-platform failing test
+    // xfail on Windows CI
+    ExternalCommandTestData {
+      SIMPLE_COMMAND,
+      "all",
+      true,
+      "Simple command test",
+      "",  // working_directory
+      true,  // xfail_condition
+      "Simple command test fails on Windows CI environment"  // xfail_reason
+    },
+    // Failing test
     ExternalCommandTestData {
       "non_existent_command_12345",
       "all",

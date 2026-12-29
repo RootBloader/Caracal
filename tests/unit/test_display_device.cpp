@@ -8,9 +8,7 @@
 #include <src/config.h>
 #include <src/display_device.h>
 #include <src/rtsp.h>
-#ifdef _WIN32
-  #include <src/platform/windows/virtual_display.h>
-#endif
+#include <src/platform/windows/virtual_display.h>
 
 namespace {
   using config_option_e = config::video_t::dd_t::config_option_e;
@@ -104,13 +102,8 @@ INSTANTIATE_TEST_SUITE_P(
   testing::Values(
     std::make_pair(std::make_pair(hdr_option_e::disabled, client_wants_hdr_t {true}), std::nullopt),
     std::make_pair(std::make_pair(hdr_option_e::disabled, client_wants_hdr_t {false}), std::nullopt),
-#ifdef __APPLE__
-    std::make_pair(std::make_pair(hdr_option_e::automatic, client_wants_hdr_t {true}), std::nullopt),
-    std::make_pair(std::make_pair(hdr_option_e::automatic, client_wants_hdr_t {false}), std::nullopt)
-#else
     std::make_pair(std::make_pair(hdr_option_e::automatic, client_wants_hdr_t {true}), hdr_state_e::Enabled),
     std::make_pair(std::make_pair(hdr_option_e::automatic, client_wants_hdr_t {false}), hdr_state_e::Disabled)
-#endif
   )
 );
 
@@ -465,7 +458,6 @@ namespace {
   }
 }  // namespace
 
-#ifdef _WIN32
 // The undo record for the SDR white-level pin has to name the level Windows ends up
 // holding, or crash recovery decides the user moved the slider and leaves the pin.
 TEST(SdrWhiteLevelQuantize, MatchesTheSliderWindowsHolds) {
@@ -480,4 +472,3 @@ TEST(SdrWhiteLevelQuantize, MatchesTheSliderWindowsHolds) {
   EXPECT_EQ(VDISPLAY::quantize_sdr_white_nits(480), 480u);
   EXPECT_EQ(VDISPLAY::quantize_sdr_white_nits(1000), 480u);
 }
-#endif
