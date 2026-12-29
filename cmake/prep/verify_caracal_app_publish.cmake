@@ -5,8 +5,8 @@
 #
 # The app publishes as a library so the name Caracal.exe belongs to the C++ host
 # binary. Two things can go wrong quietly. A publish that reverts to WinExe puts
-# an apphost called Caracal.exe back in the same directory as the host, and
-# whichever install rule runs last wins. A publish that stops being
+# an apphost called Caracal.exe into app\, a second Caracal.exe the install has
+# no use for. A publish that stops being
 # self-contained omits hostfxr.dll, and the host then has no runtime to load the
 # UI with. Both produce a build that looks fine and a product that does not work,
 # so fail here instead.
@@ -32,6 +32,6 @@ endforeach()
 if(EXISTS "${PUBLISH_DIR}/Caracal.exe")
     message(FATAL_ERROR
             "The Caracal app publish wrote an apphost called Caracal.exe into ${PUBLISH_DIR}. \
-That name belongs to the host binary, and both are installed into the same directory. \
+That name belongs to the host binary, and the UI only runs inside the host. \
 Set OutputType to Library in caracal-app/Caracal.App.csproj.")
 endif()

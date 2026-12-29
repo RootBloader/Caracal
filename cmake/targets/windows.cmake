@@ -292,10 +292,10 @@ add_custom_target(caracal_tests DEPENDS
         caracal_test_pipes)
 
 # Caracal: the native app is part of the product, so it builds with the
-# ordinary build and ships in the ordinary package, in the same directory as
-# the host binary. That is the layout the app already assumes:
-# ExtensionsClient::ResolveExePath looks for Caracal.exe beside itself and only
-# falls back to a dev-tree path when it is absent.
+# ordinary build and ships in the ordinary package, in app\ beside the host
+# binary. caracal_ui.cpp loads it from there. The app reads its version and its
+# tray icon from Environment.ProcessPath, which is Caracal.exe because the app
+# runs inside it, so the move does not change either.
 #
 # Published self-contained: the app carries its own .NET 8 runtime so a clean
 # Windows PC needs no prerequisite. The cost is 162 MB against 414 KB
@@ -328,8 +328,15 @@ list(FILTER CARACAL_APP_SOURCES EXCLUDE REGEX "/(bin|obj)/")
 # The publish now produces Caracal.dll and no apphost, because the project is an
 # OutputType=Library. Keying the custom command on Caracal.exe would leave the
 # target permanently dirty, republishing 161 MB on every build.
+#
+# The publish directory is emptied first. dotnet publish leaves whatever an
+# earlier publish wrote, and the install rule takes the directory whole, so a
+# file or folder the project no longer produces would still ship. The 13
+# culture folders that SatelliteResourceLanguages dropped stayed behind as
+# empty folders that way.
 add_custom_command(
         OUTPUT "${CARACAL_APP_PUBLISH_DIR}/Caracal.dll"
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${CARACAL_APP_PUBLISH_DIR}"
         COMMAND "${DOTNET_EXECUTABLE}" publish "${CARACAL_APP_SOURCE_DIR}/Caracal.App.csproj"
                 -c Release
                 -r win-x64
@@ -352,8 +359,9 @@ add_custom_command(TARGET caracal_app POST_BUILD
         COMMENT "Checking the Caracal app publish"
         VERBATIM)
 
-# Stage the publish beside the host binary so the build tree is runnable without
-# installing, the same reason the display helper is copied above.
+# Stage the publish into app\ beside the host binary so the build tree is
+# runnable without installing and loads the UI from the same place an install
+# does, the same reason the display helper is copied above.
 # copy_directory_if_different keeps the second build from re-copying 161 MB.
 #
 # Both targets stage, and both are needed. Hanging it off sunshine alone meant a
@@ -364,11 +372,11 @@ add_custom_command(TARGET caracal_app POST_BUILD
 add_dependencies(sunshine caracal_app)
 add_custom_command(TARGET caracal_app POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-                "${CARACAL_APP_PUBLISH_DIR}" "$<TARGET_FILE_DIR:sunshine>"
-        COMMENT "Staging the Caracal app next to Caracal.exe"
+                "${CARACAL_APP_PUBLISH_DIR}" "$<TARGET_FILE_DIR:sunshine>/app"
+        COMMENT "Staging the Caracal app into app next to Caracal.exe"
         VERBATIM)
 add_custom_command(TARGET sunshine POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-                "${CARACAL_APP_PUBLISH_DIR}" "$<TARGET_FILE_DIR:sunshine>"
-        COMMENT "Staging the Caracal app next to Caracal.exe"
+                "${CARACAL_APP_PUBLISH_DIR}" "$<TARGET_FILE_DIR:sunshine>/app"
+        COMMENT "Staging the Caracal app into app next to Caracal.exe"
         VERBATIM)

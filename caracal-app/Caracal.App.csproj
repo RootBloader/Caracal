@@ -30,6 +30,10 @@
          resource manifest is written from its text in the next stage, and
          caracal.ico is already compiled into the host binary by
          cmake/compile_definitions/windows.cmake. -->
+    <!-- English satellite assemblies only. The window's own strings are
+         English, and the 13 other cultures the WPF and WinForms packages
+         carry were 221 files and 16 MB of translated framework messages. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <!-- A library project cannot declare an ApplicationDefinition (MC1002). Demoting

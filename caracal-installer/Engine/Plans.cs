@@ -45,6 +45,8 @@ public static class Plans
             new ScrubPriorInstallsStep(keepGamepadDriver: mode == InstallMode.Update),
             new StopHostStep(),
             new ExtractPayloadStep(),
+            // After the extract, because it reads app\ to know what moved there.
+            new RemoveOldLayoutStep(),
             new StageSetupStep(),
             new ResetPermissionsStep(),
         });

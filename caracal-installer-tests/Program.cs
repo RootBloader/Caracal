@@ -115,6 +115,98 @@ finally
     }
 }
 
+// The old-layout cleanup runs on every install, right after the payload is written.
+foreach (var mode in new[] { InstallMode.Fresh, InstallMode.Update, InstallMode.Reinstall })
+{
+    var modeSteps = Plans.Install(planPaths, mode).Steps.ToList();
+    int extractAt = modeSteps.FindIndex(step => step is ExtractPayloadStep);
+    int oldLayoutAt = modeSteps.FindIndex(step => step is RemoveOldLayoutStep);
+    Assert(
+        extractAt >= 0 && oldLayoutAt == extractAt + 1,
+        $"{mode} must remove the old layout straight after writing the payload.");
+}
+
+// An install over the flat layout loses the old copies of what moved into app\, and nothing else.
+string layoutRoot = Path.Combine(Path.GetTempPath(), "CaracalInstallerTests", Guid.NewGuid().ToString("N"));
+try
+{
+    void Touch(string relative)
+    {
+        string path = Path.Combine(layoutRoot, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, relative);
+    }
+
+    string[] moved =
+    {
+        "hostfxr.dll", "hostpolicy.dll", "coreclr.dll", "wpfgfx_cor3.dll", "Caracal.dll",
+        "Caracal.deps.json", "Caracal.runtimeconfig.json", "createdump.exe",
+    };
+    foreach (string name in moved)
+    {
+        Touch(name);
+        Touch(Path.Combine("app", name));
+    }
+
+    foreach (string name in new[] { "Caracal.exe", "CaracalSetup.exe", "zlib1.dll", "LICENSE", "NOTICE" })
+    {
+        Touch(name);
+    }
+
+    // A name the current layout keeps in the root stays there even if app\ has one.
+    Touch(Path.Combine("app", "zlib1.dll"));
+    Touch(Path.Combine("de", "PresentationCore.resources.dll"));
+    Touch(Path.Combine("de", "WindowsBase.resources.dll"));
+    Touch(Path.Combine("zh-Hant", "System.Xaml.resources.dll"));
+    // A culture-named folder with anything else in it is not the old layout's.
+    Touch(Path.Combine("ja", "notes.txt"));
+    Touch(Path.Combine("ja", "PresentationCore.resources.dll"));
+    Touch(Path.Combine("config", "sunshine.conf"));
+    Touch(Path.Combine("tools", "dxgi-info.exe"));
+    Touch("plugin.dll");
+
+    var layoutRun = new InstallEngine(
+            new InstallPlan("Old layout", new IInstallStep[] { new RemoveOldLayoutStep() }),
+            new InstallPaths(layoutRoot), silent: true)
+        .RunAsync(CancellationToken.None).GetAwaiter().GetResult();
+    Assert(layoutRun.Succeeded, "Removing the old layout must succeed.");
+
+    foreach (string name in moved)
+    {
+        Assert(!File.Exists(Path.Combine(layoutRoot, name)), $"The old root copy of {name} must be removed.");
+        Assert(File.Exists(Path.Combine(layoutRoot, "app", name)), $"app\\{name} must stay.");
+    }
+
+    foreach (string name in new[] { "Caracal.exe", "CaracalSetup.exe", "zlib1.dll", "LICENSE", "NOTICE", "plugin.dll" })
+    {
+        Assert(File.Exists(Path.Combine(layoutRoot, name)), $"{name} must stay in the root.");
+    }
+
+    Assert(!Directory.Exists(Path.Combine(layoutRoot, "de")), "A culture folder of satellite assemblies must go.");
+    Assert(!Directory.Exists(Path.Combine(layoutRoot, "zh-Hant")), "zh-Hant must go like de.");
+    Assert(
+        File.Exists(Path.Combine(layoutRoot, "ja", "notes.txt"))
+            && File.Exists(Path.Combine(layoutRoot, "ja", "PresentationCore.resources.dll")),
+        "A culture folder holding other files must be left whole.");
+    Assert(File.Exists(Path.Combine(layoutRoot, "config", "sunshine.conf")), "config\\ must stay.");
+    Assert(File.Exists(Path.Combine(layoutRoot, "tools", "dxgi-info.exe")), "tools\\ must stay.");
+
+    var secondRun = new InstallEngine(
+            new InstallPlan("Old layout again", new IInstallStep[] { new RemoveOldLayoutStep() }),
+            new InstallPaths(layoutRoot), silent: true)
+        .RunAsync(CancellationToken.None).GetAwaiter().GetResult();
+    Assert(
+        secondRun.Succeeded && secondRun.Steps.Single().Status == StepStatus.Skipped,
+        "An install that already has the app\\ layout must find nothing to remove.");
+}
+finally
+{
+    if (Directory.Exists(layoutRoot))
+    {
+        Directory.Delete(layoutRoot, recursive: true);
+    }
+}
+
 // Payload entries are written under the install root and nowhere else.
 string payloadRoot = Path.Combine(Path.GetTempPath(), "CaracalPayloadRoot");
 string payloadRootFull = Path.GetFullPath(payloadRoot);

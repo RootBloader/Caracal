@@ -459,11 +459,26 @@ namespace caracal_ui {
       dir.resize(p);
     }
 
-    // main() calls SetDefaultDllDirectories(APPLICATION_DIR | SYSTEM32) before
-    // anything else loads, so a bare "hostfxr.dll" is not reliable here. The
-    // absolute path plus DLL_LOAD_DIR is what lets hostfxr find hostpolicy.dll
-    // and coreclr.dll sitting beside it.
-    const std::wstring fxr_path = dir + L"\\hostfxr.dll";
+    // The settings app's publish sits in app\ beside Caracal.exe: Caracal.dll,
+    // the self-contained .NET runtime and WPF's native libraries.
+    const std::wstring app_dir = dir + L"\\app";
+
+    // main() limits the default DLL search to the application directory, the
+    // directories added with AddDllDirectory and System32. A library in the
+    // app\ folder that loads a sibling by bare name goes through that default
+    // search, and the application directory is no longer where its siblings
+    // are. Adding app\ before the runtime starts gives those loads the
+    // directory they had when the publish sat beside Caracal.exe.
+    if (!AddDllDirectory(app_dir.c_str())) {
+      const auto err = GetLastError();
+      BOOST_LOG(warning) << "Caracal UI: could not add "sv << narrow(app_dir.c_str())
+                         << " to the DLL search path (error "sv << err << "); loading the runtime anyway"sv;
+    }
+
+    // A bare "hostfxr.dll" would not be found here. The absolute path plus
+    // DLL_LOAD_DIR is what lets hostfxr find hostpolicy.dll and coreclr.dll
+    // sitting beside it.
+    const std::wstring fxr_path = app_dir + L"\\hostfxr.dll";
     HMODULE fxr = LoadLibraryExW(fxr_path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR);
     if (!fxr) {
       // Captured before anything else runs: narrow() calls into Win32 and would
@@ -480,20 +495,20 @@ namespace caracal_ui {
     auto get_delegate = (hostfxr_get_runtime_delegate_fn) (void *) GetProcAddress(fxr, "hostfxr_get_runtime_delegate");
     g_hostfxr_close = (hostfxr_close_fn) (void *) GetProcAddress(fxr, "hostfxr_close");
     if (!init_cmdline || !get_delegate || !g_hostfxr_close) {
-      BOOST_LOG(error) << "Caracal UI: hostfxr.dll is missing an expected export; the runtime beside Caracal.exe is not the one it shipped with"sv;
+      BOOST_LOG(error) << "Caracal UI: hostfxr.dll is missing an expected export; the runtime in app\\ is not the one it shipped with"sv;
       return false;
     }
     if (set_error_writer) {
       set_error_writer(hostfxr_error);
     }
 
-    const std::wstring asm_path = dir + L"\\Caracal.dll";
+    const std::wstring asm_path = app_dir + L"\\Caracal.dll";
     const char_t *args[] = {asm_path.c_str()};
 
     hostfxr_initialize_parameters params {};
     params.size = sizeof(params);
     params.host_path = host_path.c_str();
-    params.dotnet_root = dir.c_str();
+    params.dotnet_root = app_dir.c_str();
 
     // The command-line entry point, not initialize_for_runtime_config. The
     // publish is self-contained, and the component API refuses a runtimeconfig

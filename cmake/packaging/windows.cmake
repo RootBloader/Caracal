@@ -29,14 +29,15 @@ foreach(library IN ITEMS
             COMPONENT application)
 endforeach()
 
-# The settings UI, built by the caracal_app target, into the same directory as
-# Caracal.exe. The whole publish directory goes in: a self-contained publish lays
-# Caracal.dll, the .NET runtime and the WPF native libraries out side by side,
-# and none of it loads if they are separated. It is part of the application
-# component rather than an optional one, because the UI is not a second
-# application any more; the host loads it in process.
+# The settings UI, built by the caracal_app target, into app\. The whole publish
+# directory goes in together: a self-contained publish lays Caracal.dll, the .NET
+# runtime and the WPF native libraries out side by side, and none of it loads if
+# they are separated. caracal_ui.cpp loads hostfxr.dll from app\ and adds app\ to
+# the DLL search path first. It is part of the application component rather than
+# an optional one, because the UI is not a second application any more; the host
+# loads it in process.
 install(DIRECTORY "${CARACAL_APP_PUBLISH_DIR}/"
-        DESTINATION "."
+        DESTINATION "app"
         COMPONENT application)
 
 # Hardening: include zlib1.dll (loaded via LoadLibrary() in openssl's libcrypto.a)

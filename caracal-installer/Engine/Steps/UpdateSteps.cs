@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -164,6 +165,143 @@ public sealed class RestoreCaracalConfigStep : InstallStep
         }
 
         return Task.FromResult(StepStatus.Succeeded);
+    }
+}
+
+/// <summary>
+/// Clears what the flat layout of Caracal 2.4.9 and earlier left in the install
+/// root. Those builds put the settings app's .NET publish beside Caracal.exe:
+/// 238 DLLs, createdump.exe, two JSON files and 13 culture folders. This build
+/// puts the publish in app\ instead.
+///
+/// A leftover matters because the root is the application directory, which
+/// Windows searches before app\ for a DLL loaded by bare name, so an old runtime
+/// file there would be found ahead of the one that shipped with this build.
+///
+/// An update usually leaves nothing here: the scrub runs the previous version's
+/// uninstaller, which empties its root apart from config\, and then deletes
+/// C:\Program Files\Caracal. Neither covers an install in another folder whose
+/// uninstaller is missing or fails, so this runs on every install, after the
+/// payload is written, and removes the old files by name.
+/// </summary>
+public sealed class RemoveOldLayoutStep : InstallStep
+{
+    public override string Title => "Removing files from the old layout";
+
+    public override Task<StepStatus> RunAsync(StepContext context) =>
+        TolerateAsync(context, "Could not remove every file the old layout left", () =>
+        {
+            var result = OldLayout.Remove(context.Paths.Root);
+
+            foreach (string path in result.Failed)
+            {
+                context.Warn($"Could not remove {path}, left over from the old layout.");
+            }
+
+            foreach (string path in result.Kept)
+            {
+                context.Detail($"Left {path} in place: it holds files the old layout did not install.");
+            }
+
+            if (result.Removed == 0 && result.Failed.Count == 0)
+            {
+                return Task.FromResult(StepStatus.Skipped);
+            }
+
+            context.Log($"Removed {result.Removed} files left by the old layout.");
+            return Task.FromResult(result.Failed.Count == 0 ? StepStatus.Succeeded : StepStatus.Warned);
+        });
+}
+
+/// <summary>The old layout's files, and the removal <see cref="RemoveOldLayoutStep"/> runs.</summary>
+internal static class OldLayout
+{
+    /// <summary>The satellite assembly folders the old layout put in the root.</summary>
+    internal static readonly string[] CultureFolders =
+    {
+        "cs", "de", "es", "fr", "it", "ja", "ko", "pl", "pt-BR", "ru", "tr", "zh-Hans", "zh-Hant",
+    };
+
+    /// <summary>
+    /// Root files the current layout keeps. A file in app\ with one of these
+    /// names does not make the root copy a leftover.
+    /// </summary>
+    private static readonly string[] RootFiles =
+    {
+        "Caracal.exe", "CaracalSetup.exe", "zlib1.dll", "LICENSE", "NOTICE",
+    };
+
+    internal sealed record Result(int Removed, IReadOnlyList<string> Failed, IReadOnlyList<string> Kept);
+
+    internal static Result Remove(string root)
+    {
+        int removed = 0;
+        var failed = new List<string>();
+        var kept = new List<string>();
+
+        void DeleteFile(string path)
+        {
+            try
+            {
+                File.Delete(path);
+                removed++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                failed.Add(path);
+            }
+        }
+
+        // A root file with the same name as one in app\ is the old copy of it.
+        // The old publish had no subfolders apart from the culture folders below.
+        string app = Path.Combine(root, "app");
+        if (Directory.Exists(app))
+        {
+            foreach (string file in Directory.EnumerateFiles(app))
+            {
+                string name = Path.GetFileName(file);
+                string old = Path.Combine(root, name);
+                if (!RootFiles.Contains(name, StringComparer.OrdinalIgnoreCase) && File.Exists(old))
+                {
+                    DeleteFile(old);
+                }
+            }
+        }
+
+        // A culture folder goes only while it holds nothing but satellite
+        // assemblies, so a same-named folder with anything else in it stays.
+        foreach (string culture in CultureFolders)
+        {
+            string folder = Path.Combine(root, culture);
+            if (!Directory.Exists(folder))
+            {
+                continue;
+            }
+
+            string[] entries = Directory.GetFileSystemEntries(folder);
+            if (entries.Any(entry => Directory.Exists(entry)
+                                     || !entry.EndsWith(".resources.dll", StringComparison.OrdinalIgnoreCase)))
+            {
+                kept.Add(folder);
+                continue;
+            }
+
+            foreach (string entry in entries)
+            {
+                DeleteFile(entry);
+            }
+
+            try
+            {
+                Directory.Delete(folder);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                failed.Add(folder);
+            }
+        }
+
+        return new Result(removed, failed, kept);
     }
 }
 
