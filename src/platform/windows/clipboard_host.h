@@ -14,10 +14,8 @@
  */
 #pragma once
 
-#ifdef _WIN32
-
-  // standard includes
-  #include <string>
+// standard includes
+#include <string>
 
 namespace platf::clipboard_host {
 
@@ -79,5 +77,3 @@ namespace platf::clipboard_host {
   std::string handle_from_satellite(const std::string &json_utf8);
 
 }  // namespace platf::clipboard_host
-
-#endif

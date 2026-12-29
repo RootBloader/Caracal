@@ -2,38 +2,37 @@
  * @file src/platform/windows/clipboard.cpp
  * @brief Windows clipboard ownership for the streamed desktop session.
  */
-#ifdef _WIN32
 
-  // local includes
-  #include "clipboard.h"
+// local includes
+#include "clipboard.h"
 
-  #include "clipboard_formats.h"
-  #include "clipboard_promise.h"
+#include "clipboard_formats.h"
+#include "clipboard_promise.h"
 
-  // DROPFILES and DragQueryFileW, for the CF_HDROP half.
-  #include <shlobj.h>
+// DROPFILES and DragQueryFileW, for the CF_HDROP half.
+#include <shlobj.h>
 
-  // lib includes
-  #include <nlohmann/json.hpp>
+// lib includes
+#include <nlohmann/json.hpp>
 
-  #include "src/clipboard.h"
-  #include "src/logging.h"
-  #include "src/utility.h"
-  #include "utf_utils.h"
+#include "src/clipboard.h"
+#include "src/logging.h"
+#include "src/utility.h"
+#include "utf_utils.h"
 
-  // standard includes
-  #include <algorithm>
-  #include <atomic>
-  #include <cstring>
-  #include <deque>
-  #include <filesystem>
-  #include <fstream>
-  #include <functional>
-  #include <memory>
-  #include <optional>
-  #include <string>
-  #include <utility>
-  #include <vector>
+// standard includes
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 using namespace std::literals;
 
@@ -1302,5 +1301,3 @@ namespace platf::clipboard {
   }
 
 }  // namespace platf::clipboard
-
-#endif

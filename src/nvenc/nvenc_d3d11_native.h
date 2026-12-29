@@ -3,13 +3,12 @@
  * @brief Declarations for native Direct3D11 NVENC encoder.
  */
 #pragma once
-#ifdef _WIN32
-  // standard includes
-  #include <comdef.h>
-  #include <d3d11.h>
+// standard includes
+#include <comdef.h>
+#include <d3d11.h>
 
-  // local includes
-  #include "nvenc_d3d11.h"
+// local includes
+#include "nvenc_d3d11.h"
 
 namespace nvenc {
 
@@ -34,4 +33,3 @@ namespace nvenc {
   };
 
 }  // namespace nvenc
-#endif

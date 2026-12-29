@@ -1,22 +1,20 @@
 #include "virtual_display_cleanup.h"
 
-#ifdef _WIN32
+#include "display_helper_integration.h"
+#include "src/logging.h"
+#include "src/platform/windows/impersonating_display_device.h"
+#include "src/platform/windows/virtual_display.h"
 
-  #include "display_helper_integration.h"
-  #include "src/logging.h"
-  #include "src/platform/windows/impersonating_display_device.h"
-  #include "src/platform/windows/virtual_display.h"
-
-  #include <algorithm>
-  #include <array>
-  #include <chrono>
-  #include <cstring>
-  #include <display_device/windows/win_api_layer.h>
-  #include <display_device/windows/win_display_device.h>
-  #include <exception>
-  #include <memory>
-  #include <string>
-  #include <thread>
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstring>
+#include <display_device/windows/win_api_layer.h>
+#include <display_device/windows/win_display_device.h>
+#include <exception>
+#include <memory>
+#include <string>
+#include <thread>
 
 namespace platf::virtual_display_cleanup {
   namespace {
@@ -162,5 +160,3 @@ namespace platf::virtual_display_cleanup {
     return result;
   }
 }  // namespace platf::virtual_display_cleanup
-
-#endif  // _WIN32

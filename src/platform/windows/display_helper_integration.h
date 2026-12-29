@@ -57,7 +57,6 @@ namespace display_helper_integration {
   // Capture the currently active topology before applying changes.
   std::optional<std::vector<std::vector<std::string>>> capture_current_topology();
 
-#ifdef _WIN32
   struct FramegenEdidTargetSupport {
     int hz {0};
     std::optional<bool> supported;
@@ -78,7 +77,6 @@ namespace display_helper_integration {
     const std::string &device_hint,
     const std::vector<int> &targets_hz
   );
-#endif
 
   // Returns milliseconds since the last successful display-helper APPLY completed.
   // Returns a very large value if no apply has ever been performed.

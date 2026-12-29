@@ -3,12 +3,11 @@
  * @brief Declarations for CUDA NVENC encoder with Direct3D11 input surfaces.
  */
 #pragma once
-#ifdef _WIN32
-  // lib includes
-  #include <ffnvcodec/dynlink_cuda.h>
+// lib includes
+#include <ffnvcodec/dynlink_cuda.h>
 
-  // local includes
-  #include "nvenc_d3d11.h"
+// local includes
+#include "nvenc_d3d11.h"
 
 namespace nvenc {
 
@@ -85,4 +84,3 @@ namespace nvenc {
   };
 
 }  // namespace nvenc
-#endif

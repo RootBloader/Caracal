@@ -14,10 +14,6 @@
 
 // lib includes
 #include <boost/core/noncopyable.hpp>
-#ifndef _WIN32
-  #include <boost/asio.hpp>
-  #include <boost/process/v1.hpp>
-#endif
 
 // local includes
 #include "src/config.h"
@@ -39,7 +35,6 @@ struct AVHWFramesContext;
 struct AVCodecContext;
 struct AVDictionary;
 
-#ifdef _WIN32
 // Forward declarations of boost classes to avoid having to include boost headers
 // here, which results in issues with Windows.h and WinSock2.h include order.
 namespace boost {
@@ -64,7 +59,6 @@ namespace boost {
     typedef basic_environment<char> environment;
   }  // namespace process::v1
 }  // namespace boost
-#endif
 namespace video {
   struct config_t;
 }  // namespace video
@@ -334,11 +328,9 @@ namespace platf {
    */
   inline std::string_view from_pix_fmt(pix_fmt_e pix_fmt) {
     using namespace std::literals;
-#ifndef DOXYGEN
-  #define _CONVERT(x) \
+#define _CONVERT(x) \
     case pix_fmt_e::x: \
       return #x##sv
-#endif
     switch (pix_fmt) {
       _CONVERT(yuv420p);
       _CONVERT(yuv420p10);

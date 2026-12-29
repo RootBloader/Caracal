@@ -53,24 +53,9 @@
 #include "PolicyConfig.h"
 // clang-format on
 
-#ifdef DOXYGEN
-/**
- * @brief Property key for a device description.
- */
-extern const PROPERTYKEY PKEY_Device_DeviceDesc;
-/**
- * @brief Property key for a device friendly name.
- */
-extern const PROPERTYKEY PKEY_Device_FriendlyName;
-/**
- * @brief Property key for a device interface friendly name.
- */
-extern const PROPERTYKEY PKEY_DeviceInterface_FriendlyName;
-#else
 DEFINE_PROPERTYKEY(PKEY_Device_DeviceDesc, 0xa45c254e, 0xdf1c, 0x4efd, 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0, 2);  // DEVPROP_TYPE_STRING
 DEFINE_PROPERTYKEY(PKEY_Device_FriendlyName, 0xa45c254e, 0xdf1c, 0x4efd, 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0, 14);  // DEVPROP_TYPE_STRING
 DEFINE_PROPERTYKEY(PKEY_DeviceInterface_FriendlyName, 0x026e516e, 0xb814, 0x414b, 0x83, 0xcd, 0x85, 0x6d, 0x6f, 0xef, 0x48, 0x22, 2);
-#endif
 
 #if defined(__x86_64) || defined(__x86_64__) || defined(__amd64) || defined(__amd64__) || defined(_M_AMD64)
   #define STEAM_DRIVER_SUBDIR L"x64"

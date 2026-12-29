@@ -19,13 +19,11 @@
 #include "jumpstart.h"
 #include "logging.h"
 
-#ifdef _WIN32
-  // platform includes
-  // clang-format off
-  #include <windows.h>
-  #include <dbt.h>
-  // clang-format on
-#endif
+// platform includes
+// clang-format off
+#include <windows.h>
+#include <dbt.h>
+// clang-format on
 
 using namespace std::literals;
 
@@ -486,8 +484,6 @@ namespace jumpstart {
     }
   }
 
-#ifdef _WIN32
-
   namespace {
     std::thread watcher_thread;  ///< Watcher thread; owns the hidden window and its message loop.
     std::atomic<HWND> watcher_hwnd {nullptr};  ///< Window handle used to post WM_CLOSE at shutdown.
@@ -660,17 +656,5 @@ namespace jumpstart {
     std::lock_guard lg {watcher_cb_mutex};
     watcher_cb = nullptr;
   }
-
-#else  // !_WIN32
-
-  void start_watcher(pair_cb_t cb) {
-    (void) cb;
-    BOOST_LOG(info) << "Jumpstart: the removable-volume watcher is Windows only"sv;
-  }
-
-  void stop_watcher() {
-  }
-
-#endif
 
 }  // namespace jumpstart

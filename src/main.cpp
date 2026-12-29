@@ -13,17 +13,11 @@
 // lib includes
 #include <boost/log/core.hpp>
 
-#ifdef __APPLE__
-  #include <mach-o/dyld.h>
-#endif
-
 // lib includes
 #include <rs.h>
 
 // local includes
 #include "caracal_bridge.h"
-#ifndef _WIN32
-#endif
 #include "clipboard.h"
 #include "crate.h"
 #include "display_device.h"
@@ -34,17 +28,15 @@
 #include "main.h"
 #include "nvhttp.h"
 #include "stream_commands.h"
-#ifdef _WIN32
-  #include "platform/windows/application_identity.h"
-  #include "platform/windows/caracal_ui.h"
-  #include "platform/windows/caracal_ui_ipc.h"
-  #include "platform/windows/clipboard_host.h"
-  #include "platform/windows/color_profile_recovery.h"
-  #include "platform/windows/display_helper_integration.h"
-  #include "platform/windows/sdr_white_level.h"
-  #include "platform/windows/service_main.h"
-  #include "platform/windows/virtual_display.h"
-#endif
+#include "platform/windows/application_identity.h"
+#include "platform/windows/caracal_ui.h"
+#include "platform/windows/caracal_ui_ipc.h"
+#include "platform/windows/clipboard_host.h"
+#include "platform/windows/color_profile_recovery.h"
+#include "platform/windows/display_helper_integration.h"
+#include "platform/windows/sdr_white_level.h"
+#include "platform/windows/service_main.h"
+#include "platform/windows/virtual_display.h"
 #include "system_tray.h"
 #include "upnp.h"
 #include "video.h"
@@ -85,14 +77,11 @@ std::map<std::string_view, std::function<int(const char *name, int argc, char **
   {"version"sv, [](const char *name, int argc, char **argv) {
      return args::version();
    }},
-#ifdef _WIN32
   {"restore-nvprefs-undo"sv, [](const char *name, int argc, char **argv) {
      return args::restore_nvprefs_undo();
    }},
-#endif
 };
 
-#ifdef _WIN32
 /**
  * @brief Handle Windows session-change messages for the monitor window.
  *
@@ -135,7 +124,6 @@ WINAPI BOOL ConsoleCtrlHandler(DWORD type) {
   }
   return FALSE;
 }
-#endif
 
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
 constexpr bool tray_is_enabled = true;  ///< Compile-time flag indicating tray support is enabled.
@@ -152,9 +140,6 @@ void mainThreadLoop(const std::shared_ptr<safe::event_t<bool>> &shutdown_event) 
   bool run_loop = false;
 
   // Conditions that would require the main thread event loop
-#ifndef _WIN32
-  run_loop = tray_is_enabled;  // On Windows, tray runs in a separate thread.
-#endif
 
   if (!run_loop) {
     BOOST_LOG(info) << "No main thread features enabled, skipping event loop"sv;
@@ -198,30 +183,10 @@ static void sweep_crate_staging() {
 }
 
 int main(int argc, char *argv[]) {
-#ifdef __APPLE__
-  // Bundle assets are referenced relative to the executable
-  // (e.g. ../Resources/assets), so anchor cwd to Contents/MacOS.
-  {
-    char executable[2048];
-    uint32_t size = sizeof(executable);
-    if (_NSGetExecutablePath(executable, &size) == 0) {
-      std::error_code ec;
-      auto exec_dir = std::filesystem::weakly_canonical(std::filesystem::path {executable}, ec).parent_path();
-      if (!ec) {
-        std::filesystem::current_path(exec_dir, ec);
-      }
-      if (ec) {
-        std::cerr << "Failed to set working directory to executable path: " << ec.message() << '\n';
-      }
-    }
-  }
-#endif
-
   lifetime::argv = argv;
 
   task_pool_util::TaskPool::task_id_t force_shutdown = nullptr;
 
-#ifdef _WIN32
   // One product crosses three Windows sessions and process modes. Declare its
   // shared identity before those modes dispatch so Windows can group them as
   // one application instead of applying a separate heuristic to each process.
@@ -271,7 +236,6 @@ int main(int argc, char *argv[]) {
     FreeConsole();
     return caracal_ui_ipc::run_satellite();
   }
-#endif
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
@@ -349,7 +313,6 @@ int main(int argc, char *argv[]) {
   // dying, and restores from its own snapshot on the next start. Two owners of the
   // same displays is what left virtual displays behind.
 
-#ifdef _WIN32
   // Modify relevant NVIDIA control panel settings if the system has corresponding gpu
   if (nvprefs_instance.load()) {
     // Restore global settings to the undo file left by improper termination of Caracal.exe
@@ -463,8 +426,6 @@ int main(int argc, char *argv[]) {
     session_monitor_thread.detach();
   });
 
-#endif
-
   // Stamped before anything slow runs, so the UI's uptime readout is the
   // host's uptime and not the UI's.
   caracal_bridge::mark_start();
@@ -513,10 +474,8 @@ int main(int argc, char *argv[]) {
     }
   });
 
-#ifdef _WIN32
   // Terminate gracefully on Windows when console window is closed
   SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
-#endif
 
   stream_commands::refresh();
 
@@ -533,7 +492,6 @@ int main(int argc, char *argv[]) {
     BOOST_LOG(error) << "Stream commands failed to initialize"sv;
   }
 
-#ifdef _WIN32
   // Open the virtual display driver before anything asks for a display.
   //
   // This connects to the installed driver, primes its registry defaults and
@@ -554,7 +512,6 @@ int main(int argc, char *argv[]) {
   // The display helper restores the pre-stream displays 150 s after the host
   // stops pinging it, so the pings run for the host's whole life.
   display_helper_integration::start_heartbeat();
-#endif
 
   reed_solomon_init();
   auto input_deinit_guard = input::init();
@@ -589,7 +546,6 @@ int main(int argc, char *argv[]) {
   // on http::init, or on mDNS, so the bridge can open as soon as config and
   // state are loaded and the window can attach immediately.
   if (tray_is_enabled) {
-#ifdef _WIN32
     // One icon, and it belongs to the settings window. There is no C++ tray to
     // fall back to any more: two icons meant two Quit commands and two Restart
     // commands for one product, and the second one outlived whatever justified
@@ -629,10 +585,6 @@ int main(int argc, char *argv[]) {
     // inside the session that issued it - so it goes now, and again on a timer
     // for a host that is left running for weeks.
     sweep_crate_staging();
-#else
-    BOOST_LOG(info) << "Starting system tray"sv;
-    system_tray::init_tray();
-#endif
   }
 
   if (video::probe_encoders()) {
@@ -642,10 +594,8 @@ int main(int argc, char *argv[]) {
   if (http::init()) {
     BOOST_LOG(fatal) << "HTTP interface failed to initialize"sv;
 
-#ifdef _WIN32
     BOOST_LOG(fatal) << "To relaunch Caracal successfully, use the shortcut in the Start Menu. Do not run Caracal.exe manually."sv;
     std::this_thread::sleep_for(10s);
-#endif
 
     return -1;
   }
@@ -670,18 +620,13 @@ int main(int argc, char *argv[]) {
 
   mainThreadLoop(shutdown_event);
 
-#ifdef _WIN32
   // Before the http and rtsp threads are joined. This unregisters the bridge's
   // event sink before anything it might touch is torn down.
   caracal_ui_ipc::stop_server();
   caracal_ui::stop();
   display_helper_integration::stop_heartbeat();
-#endif
 
   httpThread.join();
-#ifndef _WIN32
-  configThread.join();
-#endif
   rtspThread.join();
 
   task_pool.stop();
@@ -695,7 +640,6 @@ int main(int argc, char *argv[]) {
   crate_pool.stop();
   crate_pool.join();
 
-#ifdef _WIN32
   // Restore global NVIDIA control panel settings
   if (nvprefs_instance.owning_undo_file() && nvprefs_instance.load()) {
     nvprefs_instance.restore_global_profile();
@@ -707,7 +651,6 @@ int main(int argc, char *argv[]) {
   if (platf::sdr_white::owning_undo()) {
     platf::sdr_white::restore_and_clear_undo();
   }
-#endif
 
   return lifetime::desired_exit_code;
 }

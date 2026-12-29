@@ -8,22 +8,20 @@
  * mutex live here instead of being privately reimplemented by the entry point.
  */
 
-#ifdef _WIN32
+#include <algorithm>
+#include <cwchar>
+#include <filesystem>
+#include <string>
+#include <vector>
 
-  #include <algorithm>
-  #include <cwchar>
-  #include <filesystem>
-  #include <string>
-  #include <vector>
+#ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <windows.h>
+#include <shlobj.h>
 
-  #ifndef WIN32_LEAN_AND_MEAN
-    #define WIN32_LEAN_AND_MEAN
-  #endif
-  #include <winsock2.h>
-  #include <windows.h>
-  #include <shlobj.h>
-
-  #include "src/platform/windows/ipc/misc_utils.h"
+#include "src/platform/windows/ipc/misc_utils.h"
 
 namespace display_helper_paths {
   inline HANDLE make_named_mutex(const wchar_t *name) {
@@ -295,5 +293,3 @@ namespace display_helper_paths {
     return uniq;
   }
 }  // namespace display_helper_paths
-
-#endif  // _WIN32

@@ -2,16 +2,7 @@
  * @file src/platform/windows/input.cpp
  * @brief Definitions for input handling on Windows.
  */
-#ifndef DOXYGEN
-  #define WINVER 0x0A00
-#endif
-#ifdef DOXYGEN
-  /**
-   * @def CALLBACK
-   * @brief Windows callback calling convention marker.
-   */
-  #define CALLBACK
-#endif
+#define WINVER 0x0A00
 
 // platform includes
 #include <Windows.h>

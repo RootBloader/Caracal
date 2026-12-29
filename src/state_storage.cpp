@@ -20,11 +20,9 @@
 #include <string>
 #include <string_view>
 
-#ifdef _WIN32
-  #include <winsock2.h>
-  #include <Windows.h>
-  #include <AclAPI.h>
-#endif
+#include <winsock2.h>
+#include <Windows.h>
+#include <AclAPI.h>
 
 using namespace std::literals;
 
@@ -210,7 +208,6 @@ namespace statefile {
       }
     }
 
-#ifdef _WIN32
     bool path_exists_or_may_be_access_denied(const fs::path &path) {
       if (path.empty()) {
         return false;
@@ -477,7 +474,6 @@ namespace statefile {
         files.insert(candidate);
       }
     }
-#endif
   }  // namespace
 
   std::mutex &state_mutex() {
@@ -551,7 +547,6 @@ namespace statefile {
   }
 
   bool secure_private_directory(const std::string &path) {
-#ifdef _WIN32
     if (path.empty()) {
       return false;
     }
@@ -736,14 +731,9 @@ namespace statefile {
 
     BOOST_LOG(debug) << "statefile: hardened private directory "sv << dir.string();
     return true;
-#else
-    (void) path;
-    return true;
-#endif
   }
 
   void repair_config_permissions() {
-#ifdef _WIN32
     std::set<fs::path> config_roots;
     std::set<fs::path> config_files;
 
@@ -778,7 +768,6 @@ namespace statefile {
     for (const auto &dir : config_roots) {
       (void) secure_private_directory((dir / "credentials").string());
     }
-#endif
   }
 
   void migrate_recent_state_keys() {

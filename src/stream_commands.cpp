@@ -76,14 +76,12 @@ namespace stream_commands {
           const auto variable_begin = next + 1;
           const auto variable_end = find_match(next, raw.end());
           auto variable_name = std::string {variable_begin, variable_end};
-#ifdef _WIN32
           const auto existing = std::find_if(environment.cbegin(), environment.cend(), [&](const auto &entry) {
             return boost::iequals(entry.get_name(), variable_name);
           });
           if (existing != environment.cend()) {
             variable_name = existing->get_name();
           }
-#endif
           expanded << environment[variable_name].to_string();
           position = variable_end + 1;
           next = variable_end;
@@ -123,11 +121,7 @@ namespace stream_commands {
     boost::filesystem::path command_working_directory(const std::string &command) {
       std::vector<std::string> parts;
       try {
-#ifdef _WIN32
         parts = boost::program_options::split_winmain(command);
-#else
-        parts = boost::program_options::split_unix(command);
-#endif
       } catch (const std::exception &parse_error) {
         BOOST_LOG(error) << "Could not parse stream command ["sv << command << "]: "sv << parse_error.what();
         return {};

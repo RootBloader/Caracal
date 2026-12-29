@@ -1798,11 +1798,9 @@ namespace stream {
         })
       }
 
-#ifdef _WIN32
       if (session::running_sessions.load(std::memory_order_relaxed) > 0) {
         (void) display_helper_integration::apply_pending_if_ready();
       }
-#endif
 
       // Don't break until any pending sessions either expire or connect
       if (!stream_commands::active() && !has_session_awaiting_peer) {
@@ -3015,7 +3013,6 @@ namespace stream {
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
         system_tray::update_tray_stopped();
 #endif
-#ifdef _WIN32
         display_helper_integration::clear_pending_apply();
 
         // Unconditional, and ahead of the display revert below: the user
@@ -3056,7 +3053,6 @@ namespace stream {
           BOOST_LOG(info) << "Keeping this session's virtual display so the next launch can reuse it "sv
                           << "(dd_config_revert_on_disconnect is off)."sv;
         }
-#endif
         platf::streaming_will_stop();
       }
 
@@ -3124,7 +3120,6 @@ namespace stream {
           crate::start_session(session.client_cert);
         }
         platf::streaming_will_start();
-#ifdef _WIN32
         // The client's SDR reference white. Windows bakes its SDR-content-
         // brightness slider into the composited desktop before capture and
         // sends nothing about it, so unless both ends are told the same
@@ -3134,7 +3129,6 @@ namespace stream {
         // Earlier versions could leave their color profile on the streamed
         // display, and a virtual display is only reachable during a stream.
         platf::color_profile_recovery::run_for_session();
-#endif
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
         system_tray::update_tray_playing();
 #endif

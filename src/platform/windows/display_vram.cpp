@@ -565,20 +565,16 @@ namespace platf::dxgi {
 
       HRESULT status = S_OK;
 
-#ifndef DOXYGEN
-  #define create_vertex_shader_helper(x, y) \
+#define create_vertex_shader_helper(x, y) \
     if (FAILED(status = device->CreateVertexShader(x->GetBufferPointer(), x->GetBufferSize(), nullptr, &y))) { \
       BOOST_LOG(error) << "Failed to create vertex shader " << #x << ": " << util::log_hex(status); \
       return -1; \
     }
-#endif
-#ifndef DOXYGEN
-  #define create_pixel_shader_helper(x, y) \
+#define create_pixel_shader_helper(x, y) \
     if (FAILED(status = device->CreatePixelShader(x->GetBufferPointer(), x->GetBufferSize(), nullptr, &y))) { \
       BOOST_LOG(error) << "Failed to create pixel shader " << #x << ": " << util::log_hex(status); \
       return -1; \
     }
-#endif
 
       const bool downscaling = display->width > width || display->height > height;
 
@@ -2059,16 +2055,12 @@ namespace platf::dxgi {
   int init() {
     BOOST_LOG(info) << "Compiling shaders..."sv;
 
-#ifndef DOXYGEN
-  #define compile_vertex_shader_helper(x) \
+#define compile_vertex_shader_helper(x) \
     if (!(x##_hlsl = compile_vertex_shader(SUNSHINE_SHADERS_DIR "/" #x ".hlsl"))) \
       return -1;
-#endif
-#ifndef DOXYGEN
-  #define compile_pixel_shader_helper(x) \
+#define compile_pixel_shader_helper(x) \
     if (!(x##_hlsl = compile_pixel_shader(SUNSHINE_SHADERS_DIR "/" #x ".hlsl"))) \
       return -1;
-#endif
 
     compile_pixel_shader_helper(convert_yuv420_packed_uv_type0_ps);
     compile_pixel_shader_helper(convert_yuv420_packed_uv_type0_ps_linear);

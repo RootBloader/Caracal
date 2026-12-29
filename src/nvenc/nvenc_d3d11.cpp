@@ -5,8 +5,7 @@
 // local includes
 #include "src/logging.h"
 
-#ifdef _WIN32
-  #include "nvenc_d3d11.h"
+#include "nvenc_d3d11.h"
 
 namespace nvenc {
 
@@ -34,11 +33,11 @@ namespace nvenc {
       return true;
     }
 
-  #ifdef _WIN64
+#ifdef _WIN64
     constexpr auto dll_name = "nvEncodeAPI64.dll";
-  #else
+#else
     constexpr auto dll_name = "nvEncodeAPI.dll";
-  #endif
+#endif
 
     if ((dll = LoadLibraryEx(dll_name, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32))) {
       if (auto create_instance = (decltype(NvEncodeAPICreateInstance) *) GetProcAddress(dll, "NvEncodeAPICreateInstance")) {
@@ -70,4 +69,3 @@ namespace nvenc {
   }
 
 }  // namespace nvenc
-#endif

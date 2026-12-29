@@ -8,12 +8,7 @@
 #include <fstream>
 #include <system_error>
 
-#ifdef _WIN32
-  #include <windows.h>
-#else
-  #include <fcntl.h>
-  #include <unistd.h>
-#endif
+#include <windows.h>
 
 // local includes
 #include "file_handler.h"
@@ -79,7 +74,6 @@ namespace file_handler {
 
     // Flush the temp file's bytes to stable storage before the rename, so the rename
     // can never publish a name that points at data still sitting in a cache.
-#ifdef _WIN32
     {
       HANDLE h = CreateFileW(tmp.wstring().c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -115,21 +109,6 @@ namespace file_handler {
       fs::remove(tmp, ec);
       return -1;
     }
-#else
-    {
-      int fd = ::open(tmp.c_str(), O_WRONLY);
-      if (fd >= 0) {
-        ::fsync(fd);
-        ::close(fd);
-      }
-    }
-    fs::rename(tmp, target, ec);
-    if (ec) {
-      BOOST_LOG(error) << "write_file: rename failed for: " << target.string() << ": " << ec.message();
-      fs::remove(tmp, ec);
-      return -1;
-    }
-#endif
 
     return 0;
   }

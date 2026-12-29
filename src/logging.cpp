@@ -22,11 +22,7 @@
 #include "logging.h"
 
 // conditional includes
-#ifdef __ANDROID__
-  #include <android/log.h>
-#else
-  #include <display_device/logging.h>
-#endif
+#include <display_device/logging.h>
 
 extern "C" {
 #include <libavutil/log.h>
@@ -127,48 +123,6 @@ namespace logging {
     os << "["sv << std::put_time(&lt, "%Y-%m-%d %H:%M:%S.") << boost::format("%03u") % ms.count() << "]: "sv
        << log_type << view.attribute_values()[message].extract<std::string>();
   }
-#ifdef __ANDROID__
-  namespace sinks = boost::log::sinks;
-  namespace expr = boost::log::expressions;
-
-  void android_log(const std::string &message, int severity) {
-    android_LogPriority android_priority;
-    switch (severity) {
-      case 0:
-        android_priority = ANDROID_LOG_VERBOSE;
-        break;
-      case 1:
-        android_priority = ANDROID_LOG_DEBUG;
-        break;
-      case 2:
-        android_priority = ANDROID_LOG_INFO;
-        break;
-      case 3:
-        android_priority = ANDROID_LOG_WARN;
-        break;
-      case 4:
-        android_priority = ANDROID_LOG_ERROR;
-        break;
-      case 5:
-        android_priority = ANDROID_LOG_FATAL;
-        break;
-      default:
-        android_priority = ANDROID_LOG_UNKNOWN;
-        break;
-    }
-    __android_log_print(android_priority, "Sunshine", "%s", message.c_str());
-  }
-
-  // custom sink backend for android
-  struct android_sink_backend: public sinks::basic_sink_backend<sinks::concurrent_feeding> {
-    void consume(const bl::record_view &rec) {
-      int log_sev = rec[severity].get();
-      const std::string log_msg = rec[expr::smessage].get();
-      // log to android
-      android_log(log_msg, log_sev);
-    }
-  };
-#endif
 
   namespace {
     /**
@@ -184,10 +138,8 @@ namespace logging {
         deinit();
       }
 
-#ifndef __ANDROID__
       setup_av_logging(min_log_level);
       setup_libdisplaydevice_logging(min_log_level);
-#endif
 
       sink = boost::make_shared<text_sink>();
 
@@ -211,10 +163,6 @@ namespace logging {
 
       bl::core::get()->add_sink(sink);
 
-#ifdef __ANDROID__
-      auto android_sink = boost::make_shared<sinks::synchronous_sink<android_sink_backend>>();
-      bl::core::get()->add_sink(android_sink);
-#endif
       return std::make_unique<deinit_t>();
     }
   }  // namespace
@@ -238,10 +186,8 @@ namespace logging {
   void reconfigure_min_log_level(int min_log_level) {
 // Reconfigure external logging subsystems first so their callbacks
 // respect the new level immediately.
-#ifndef __ANDROID__
     setup_av_logging(min_log_level);
     setup_libdisplaydevice_logging(min_log_level);
-#endif
 
     // If we have an existing sink, update its filter to the new level.
     if (sink) {
@@ -249,7 +195,6 @@ namespace logging {
     }
   }
 
-#ifndef __ANDROID__
   void setup_av_logging(int min_log_level) {
     if (min_log_level >= 1) {
       av_log_set_level(AV_LOG_QUIET);
@@ -312,7 +257,6 @@ namespace logging {
       }
     });
   }
-#endif
 
   void log_flush() {
     if (sink) {

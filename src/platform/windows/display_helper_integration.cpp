@@ -1,57 +1,56 @@
 /**
  * @file src/platform/windows/display_helper_integration.cpp
  */
-#ifdef _WIN32
 
-  #include <winsock2.h>
-  #include <wtsapi32.h>
+#include <winsock2.h>
+#include <wtsapi32.h>
 
-  // standard
-  #include <algorithm>
-  #include <atomic>
-  #include <boost/algorithm/string/predicate.hpp>
-  #include <chrono>
-  #include <cmath>
-  #include <condition_variable>
-  #include <cstdint>
-  #include <exception>
-  #include <filesystem>
-  #include <limits>
-  #include <mutex>
-  #include <optional>
-  #include <string>
-  #include <string_view>
-  #include <thread>
-  #include <vector>
+// standard
+#include <algorithm>
+#include <atomic>
+#include <boost/algorithm/string/predicate.hpp>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <limits>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
 
-  // libdisplaydevice
-  #include <display_device/json.h>
-  #include <display_device/windows/win_api_layer.h>
-  #include <display_device/windows/win_api_recovery.h>
-  #include <display_device/windows/win_api_utils.h>
-  #include <display_device/windows/win_display_device.h>
-  #include <nlohmann/json.hpp>
+// libdisplaydevice
+#include <display_device/json.h>
+#include <display_device/windows/win_api_layer.h>
+#include <display_device/windows/win_api_recovery.h>
+#include <display_device/windows/win_api_utils.h>
+#include <display_device/windows/win_display_device.h>
+#include <nlohmann/json.hpp>
 
-  // sunshine
-  #include "display_helper_integration.h"
-  #include "src/globals.h"
-  #include "src/logging.h"
-  #include "src/platform/windows/display_helper_coordinator.h"
-  #include "src/platform/windows/display_helper_request_helpers.h"
-  #include "src/platform/windows/impersonating_display_device.h"
-  #include "src/platform/windows/ipc/display_settings_client.h"
-  #include "src/platform/windows/ipc/misc_utils.h"
-  #include "src/platform/windows/ipc/process_handler.h"
-  #include "src/platform/windows/misc.h"
-  #include "src/platform/windows/virtual_display.h"
-  #include "src/state_storage.h"
+// sunshine
+#include "display_helper_integration.h"
+#include "src/globals.h"
+#include "src/logging.h"
+#include "src/platform/windows/display_helper_coordinator.h"
+#include "src/platform/windows/display_helper_request_helpers.h"
+#include "src/platform/windows/impersonating_display_device.h"
+#include "src/platform/windows/ipc/display_settings_client.h"
+#include "src/platform/windows/ipc/misc_utils.h"
+#include "src/platform/windows/ipc/process_handler.h"
+#include "src/platform/windows/misc.h"
+#include "src/platform/windows/virtual_display.h"
+#include "src/state_storage.h"
 
-  #include <display_device/noop_audio_context.h>
-  #include <display_device/noop_settings_persistence.h>
-  #include <display_device/windows/persistent_state.h>
-  #include <display_device/windows/settings_manager.h>
-  #include <display_device/windows/types.h>
-  #include <tlhelp32.h>
+#include <display_device/noop_audio_context.h>
+#include <display_device/noop_settings_persistence.h>
+#include <display_device/windows/persistent_state.h>
+#include <display_device/windows/settings_manager.h>
+#include <display_device/windows/types.h>
+#include <tlhelp32.h>
 
 namespace {
   // Serialize helper start/inspect to avoid races that could spawn duplicate helpers
@@ -1845,5 +1844,3 @@ namespace display_helper_integration {
   }
 
 }  // namespace display_helper_integration
-
-#endif

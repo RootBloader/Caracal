@@ -2,24 +2,22 @@
  * @file src/platform/windows/display_helper_request_helpers.cpp
  */
 
-#ifdef _WIN32
+#include "display_helper_request_helpers.h"
 
-  #include "display_helper_request_helpers.h"
+#include "src/display_device.h"
+#include "src/globals.h"
+#include "src/logging.h"
+#include "src/platform/common.h"
+#include "src/platform/windows/display_helper_coordinator.h"
+#include "src/platform/windows/misc.h"
+#include "src/platform/windows/virtual_display.h"
+#include "src/rtsp.h"
 
-  #include "src/display_device.h"
-  #include "src/globals.h"
-  #include "src/logging.h"
-  #include "src/platform/common.h"
-  #include "src/platform/windows/display_helper_coordinator.h"
-  #include "src/platform/windows/misc.h"
-  #include "src/platform/windows/virtual_display.h"
-  #include "src/rtsp.h"
-
-  #include <algorithm>
-  #include <boost/algorithm/string/predicate.hpp>
-  #include <display_device/json.h>
-  #include <limits>
-  #include <type_traits>
+#include <algorithm>
+#include <boost/algorithm/string/predicate.hpp>
+#include <display_device/json.h>
+#include <limits>
+#include <type_traits>
 
 namespace display_helper_integration::helpers {
   namespace {
@@ -698,5 +696,3 @@ namespace display_helper_integration::helpers {
     return builder.build();
   }
 }  // namespace display_helper_integration::helpers
-
-#endif  // _WIN32

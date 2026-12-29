@@ -3,72 +3,70 @@
  * @brief Detached helper to apply/revert Windows display settings via IPC.
  */
 
-#ifdef _WIN32
-
-  // standard
-  #include <algorithm>
-  #include <array>
-  #include <atomic>
-  #include <cctype>
-  #include <chrono>
-  #include <cmath>
-  #include <condition_variable>
-  #include <cstdint>
-  #include <cstdio>
-  #include <cstdlib>
-  #include <cstring>
-  #include <cwchar>
-  #include <filesystem>
-  #include <fstream>
-  #include <functional>
-  #include <memory>
-  #include <map>
-  #include <mutex>
-  #include <optional>
-  #include <set>
-  #include <span>
-  #include <stop_token>
-  #include <string>
-  #include <thread>
-  #include <unordered_map>
-  #include <utility>
-  #include <vector>
+// standard
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cwchar>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <span>
+#include <stop_token>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 // third-party (libdisplaydevice)
-  #include "src/logging.h"
-  #include "src/platform/windows/ipc/pipes.h"
-  #include "tools/display_helper_paths.h"
-  // After pipes.h: that chain includes winsock2.h, and this one reaches windows.h.
-  #include "src/platform/windows/display_helper_refresh_match.h"
+#include "src/logging.h"
+#include "src/platform/windows/ipc/pipes.h"
+#include "tools/display_helper_paths.h"
+// After pipes.h: that chain includes winsock2.h, and this one reaches windows.h.
+#include "src/platform/windows/display_helper_refresh_match.h"
 
-  #include <display_device/json.h>
-  #include <display_device/logging.h>
-  #include <display_device/noop_audio_context.h>
-  #include <display_device/noop_settings_persistence.h>
-  #include <display_device/windows/settings_manager.h>
-  #include <display_device/windows/settings_utils.h>
-  #include <display_device/windows/win_api_layer.h>
-  #include <display_device/windows/win_api_recovery.h>
-  #include <display_device/windows/win_api_utils.h>
-  #include <display_device/windows/win_display_device.h>
-  #include <nlohmann/json.hpp>
+#include <display_device/json.h>
+#include <display_device/logging.h>
+#include <display_device/noop_audio_context.h>
+#include <display_device/noop_settings_persistence.h>
+#include <display_device/windows/settings_manager.h>
+#include <display_device/windows/settings_utils.h>
+#include <display_device/windows/win_api_layer.h>
+#include <display_device/windows/win_api_recovery.h>
+#include <display_device/windows/win_api_utils.h>
+#include <display_device/windows/win_display_device.h>
+#include <nlohmann/json.hpp>
 
-  // platform
-  #ifndef SECURITY_WIN32
-    #define SECURITY_WIN32
-  #endif
+// platform
+#ifndef SECURITY_WIN32
+  #define SECURITY_WIN32
+#endif
 
-  #include <comdef.h>
-  #include <dbt.h>
-  #include <devguid.h>
-  #include <lmcons.h>
-  #include <powrprof.h>
-  #include <secext.h>
-  #include <shlobj.h>
-  #include <taskschd.h>
-  #include <windows.h>
-  #include <winerror.h>
-  #include <wtsapi32.h>
+#include <comdef.h>
+#include <dbt.h>
+#include <devguid.h>
+#include <lmcons.h>
+#include <powrprof.h>
+#include <secext.h>
+#include <shlobj.h>
+#include <taskschd.h>
+#include <windows.h>
+#include <winerror.h>
+#include <wtsapi32.h>
 
 namespace {
   static const GUID kMonitorInterfaceGuid = {0xe6f07b5f, 0xee97, 0x4a90, {0xb0, 0x76, 0x33, 0xf5, 0x7b, 0xf4, 0xea, 0xa7}};
@@ -5635,5 +5633,3 @@ int run_legacy_helper(int argc, char *argv[]) {
   logging::log_flush();
   return 0;
 }
-
-#endif

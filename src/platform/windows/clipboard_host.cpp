@@ -2,28 +2,27 @@
  * @file src/platform/windows/clipboard_host.cpp
  * @brief The host's half of a clipboard the satellite owns.
  */
-#ifdef _WIN32
 
-  // standard includes
-  #include <chrono>
-  #include <cstdint>
-  #include <filesystem>
-  #include <vector>
-  #include <functional>
-  #include <mutex>
-  #include <string>
-  #include <unordered_map>
-  #include <utility>
+// standard includes
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <vector>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <utility>
 
-  // lib includes
-  #include <nlohmann/json.hpp>
+// lib includes
+#include <nlohmann/json.hpp>
 
-  // local includes
-  #include "src/clipboard.h"
-  #include "src/crate.h"
-  #include "src/logging.h"
-  #include "src/platform/windows/caracal_ui_ipc.h"
-  #include "src/platform/windows/clipboard_host.h"
+// local includes
+#include "src/clipboard.h"
+#include "src/crate.h"
+#include "src/logging.h"
+#include "src/platform/windows/caracal_ui_ipc.h"
+#include "src/platform/windows/clipboard_host.h"
 
 using namespace std::literals;
 
@@ -433,5 +432,3 @@ namespace platf::clipboard_host {
   }
 
 }  // namespace platf::clipboard_host
-
-#endif

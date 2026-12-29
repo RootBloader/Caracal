@@ -1,11 +1,9 @@
 #pragma once
 
-#ifdef _WIN32
-
-  #include <array>
-  #include <cstdint>
-  #include <optional>
-  #include <string_view>
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string_view>
 
 namespace platf::virtual_display_cleanup {
   enum class revert_order_t {
@@ -27,5 +25,3 @@ namespace platf::virtual_display_cleanup {
     std::optional<std::array<std::uint8_t, 16>> virtual_display_guid_bytes = std::nullopt
   );
 }  // namespace platf::virtual_display_cleanup
-
-#endif  // _WIN32

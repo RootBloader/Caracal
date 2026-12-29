@@ -52,19 +52,17 @@
  */
 #pragma once
 
-#ifdef _WIN32
+// standard includes
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
 
-  // standard includes
-  #include <cstdint>
-  #include <functional>
-  #include <string>
-  #include <vector>
-
-  // platform includes
-  // clang-format off
-  #include <winsock2.h>
-  #include <windows.h>
-  // clang-format on
+// platform includes
+// clang-format off
+#include <winsock2.h>
+#include <windows.h>
+// clang-format on
 
 namespace platf::clipboard {
 
@@ -156,5 +154,3 @@ namespace platf::clipboard {
   void retire_promises();
 
 }  // namespace platf::clipboard
-
-#endif

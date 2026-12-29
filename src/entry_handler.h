@@ -77,7 +77,6 @@ namespace args {
    */
   int version();
 
-#ifdef _WIN32
   /**
    * @brief Restore global NVIDIA control panel settings.
    * If Sunshine was improperly terminated, this function restores
@@ -90,7 +89,6 @@ namespace args {
    * @return Process exit code from restoring NVIDIA profile preferences.
    */
   int restore_nvprefs_undo();
-#endif
 }  // namespace args
 
 /**
@@ -125,7 +123,6 @@ namespace lifetime {
  */
 void log_publisher_data();
 
-#ifdef _WIN32
 /**
  * @brief Namespace for controlling the Sunshine service model on Windows.
  */
@@ -162,4 +159,3 @@ namespace service_ctrl {
    */
   bool signal_show_ui();
 }  // namespace service_ctrl
-#endif

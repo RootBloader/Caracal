@@ -229,11 +229,9 @@ namespace video {
      * @return Stable string used in logs and probe output.
      */
     static std::string_view from_flag(flag_e flag) {
-#ifndef DOXYGEN
-  #define _CONVERT(x) \
+#define _CONVERT(x) \
     case flag_e::x: \
       return std::string_view(#x)
-#endif
       switch (flag) {
         _CONVERT(PASSED);
         _CONVERT(REF_FRAMES_RESTRICT);
@@ -373,23 +371,11 @@ namespace video {
   // encoders
   extern encoder_t software;
 
-#if !defined(__APPLE__)
   extern encoder_t nvenc;  // available for windows and linux
-#endif
 
-#ifdef _WIN32
   extern encoder_t amdvce;
   extern encoder_t quicksync;
   extern encoder_t mediafoundation;
-#endif
-
-#if defined(__linux__) || defined(linux) || defined(__linux) || defined(__FreeBSD__)
-  extern encoder_t vaapi;
-#endif
-
-#ifdef __APPLE__
-  extern encoder_t videotoolbox;
-#endif
 
   /**
    * @brief Encoded packet wrapper used by the streaming pipeline.

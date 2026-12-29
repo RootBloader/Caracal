@@ -4,18 +4,16 @@
  */
 #pragma once
 
-#ifdef _WIN32
+#include <winsock2.h>
 
-  #include <winsock2.h>
+#include <exception>
 
-  #include <exception>
+// third-party interfaces
+#include <display_device/windows/win_display_device_interface.h>
 
-  // third-party interfaces
-  #include <display_device/windows/win_display_device_interface.h>
-
-  // local includes
-  #include "src/platform/windows/misc.h"
-  #include "src/utility.h"
+// local includes
+#include "src/platform/windows/misc.h"
+#include "src/utility.h"
 
 namespace display_device {
   class ImpersonatingDisplayDevice final: public WinDisplayDeviceInterface {
@@ -195,5 +193,3 @@ namespace display_device {
     std::shared_ptr<WinDisplayDeviceInterface> m_inner;
   };
 }  // namespace display_device
-
-#endif  // _WIN32

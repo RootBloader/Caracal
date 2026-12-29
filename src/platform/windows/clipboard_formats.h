@@ -16,12 +16,10 @@
  */
 #pragma once
 
-#ifdef _WIN32
-
-  // standard includes
-  #include <cstddef>
-  #include <string>
-  #include <string_view>
+// standard includes
+#include <cstddef>
+#include <string>
+#include <string_view>
 
 namespace platf::clipboard_formats {
 
@@ -61,5 +59,3 @@ namespace platf::clipboard_formats {
   std::size_t inline_local_images(std::string &html, std::size_t budget);
 
 }  // namespace platf::clipboard_formats
-
-#endif

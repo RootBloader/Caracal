@@ -30,15 +30,13 @@
 #include "crate.h"
 #include "logging.h"
 
-#ifdef _WIN32
-  #ifndef NOMINMAX
-    #define NOMINMAX
-  #endif
-  // clang-format off
-  #include <winsock2.h>
-  #include <windows.h>
-  // clang-format on
+#ifndef NOMINMAX
+  #define NOMINMAX
 #endif
+// clang-format off
+#include <winsock2.h>
+#include <windows.h>
+// clang-format on
 
 using namespace std::literals;
 
@@ -139,16 +137,13 @@ namespace crate {
      */
     std::filesystem::path staging_root_long() {
       auto root = staging_root();
-  #ifdef _WIN32
       auto native = root.make_preferred().string();
       if (native.rfind("\\\\?\\", 0) != 0 && native.size() > 2 && native[1] == ':') {
         return std::filesystem::path {"\\\\?\\" + native};
       }
-  #endif
       return root;
     }
 
-#ifdef _WIN32
     /// Whether a Win32 error means the thing was already gone.
     bool already_gone(DWORD error) {
       return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
@@ -229,11 +224,9 @@ namespace crate {
       }
       return removed;
     }
-#endif
 
     /// Deletes a staged file or folder and everything under it.
     std::uintmax_t remove_staged(const std::filesystem::path &path, std::error_code &code) {
-#ifdef _WIN32
       const auto attributes = GetFileAttributesW(path.native().c_str());
       if (attributes == INVALID_FILE_ATTRIBUTES) {
         return 0;
@@ -250,9 +243,6 @@ namespace crate {
       }
       remove_staged_file(path, code);
       return code ? 0 : 1;
-#else
-      return std::filesystem::remove_all(path, code);
-#endif
     }
 
     /** @brief Delete the staging directory and everything under it. */
@@ -1101,7 +1091,6 @@ namespace crate {
     /// Called once per entry, parents before children. False stops the walk.
     using walk_visit_fn = std::function<bool(walked_t &&)>;
 
-#ifdef _WIN32
     /// UTF-8 from UTF-16, or nothing for a name that is not valid UTF-16. NTFS
     /// allows half a surrogate pair in a name, and no UTF-8 can say one.
     std::optional<std::string> utf8_of(const std::wstring &wide) {
@@ -1248,65 +1237,6 @@ namespace crate {
       out.size = out.directory ? 0 : (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
       return true;
     }
-#else
-    bool describe_root(const std::string &utf8, walked_t &out, std::filesystem::path &root) {
-      std::error_code code;
-      root = std::filesystem::path {utf8};
-      out.absolute = root.string();
-      out.relative = root.filename().string();
-      out.name = out.relative;
-      out.directory = std::filesystem::is_directory(root, code) && !code;
-      if (!out.directory) {
-        if (!std::filesystem::is_regular_file(root, code) || code) {
-          return false;
-        }
-        out.size = std::filesystem::file_size(root, code);
-        if (code) {
-          return false;
-        }
-      }
-      return true;
-    }
-
-    /// Everywhere else, the standard walk, without following symlinks.
-    bool walk_folder(const std::filesystem::path &root, const std::string &, const std::string &base,
-                     const walk_visit_fn &visit, walk_counts_t &counts) {
-      std::error_code code;
-      std::filesystem::recursive_directory_iterator walk {
-        root, std::filesystem::directory_options::skip_permission_denied, code
-      };
-      if (code) {
-        return true;
-      }
-      for (const auto &item : walk) {
-        if (item.is_symlink(code) || code) {
-          counts.links++;
-          continue;
-        }
-        const auto relative = std::filesystem::relative(item.path(), root, code);
-        if (code) {
-          counts.unreadable++;
-          continue;
-        }
-        walked_t entry;
-        entry.absolute = item.path().string();
-        entry.relative = base + "/" + relative.generic_string();
-        entry.name = item.path().filename().string();
-        entry.directory = item.is_directory(code) && !code;
-        if (!entry.directory) {
-          entry.size = std::filesystem::file_size(item.path(), code);
-          if (code) {
-            counts.unreadable++;
-            continue;
-          }
-        }
-        if (!visit(std::move(entry))) {
-          return false;
-        }
-      }
-      return true;
-    }
-#endif
   }  // namespace
 
   std::string offer_set_to_client(const std::vector<std::string> &paths,
@@ -1401,11 +1331,7 @@ namespace crate {
     walk_counts_t counts;
     for (const auto &one : paths) {
       walked_t root;
-#ifdef _WIN32
       std::wstring start;
-#else
-      std::filesystem::path start;
-#endif
       if (!describe_root(one, root, start)) {
         continue;
       }

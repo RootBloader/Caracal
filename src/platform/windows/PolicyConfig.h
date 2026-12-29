@@ -27,19 +27,11 @@ DEFINE_GUID(CLSID_CPolicyConfigClient, 0x870af99c, 0x171d, 0x4f9e, 0xaf, 0x0d, 0
 /**
  * @brief Policy configuration COM interface.
  */
-#ifdef DOXYGEN
-class IPolicyConfig;
-#else
 interface DECLSPEC_UUID("f8679f50-850a-41cf-9c72-430f290290c8") IPolicyConfig;
-#endif
 /**
  * @brief Policy configuration COM class.
  */
-#ifdef DOXYGEN
-class CPolicyConfigClient;
-#else
 class DECLSPEC_UUID("870af99c-171d-4f9e-af0d-e63df40c2bc9") CPolicyConfigClient;
-#endif
 // ----------------------------------------------------------------------------
 // class CPolicyConfigClient
 // {870af99c-171d-4f9e-af0d-e63df40c2bc9}

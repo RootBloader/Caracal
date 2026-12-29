@@ -39,16 +39,14 @@ extern "C" {
 #include "sync.h"
 #include "video.h"
 
-#ifdef _WIN32
-  #include "src/platform/windows/display_helper_integration.h"
-  #include "src/platform/windows/display_vram.h"
-  #include "src/platform/windows/misc.h"
-  #include "src/platform/windows/virtual_display.h"
+#include "src/platform/windows/display_helper_integration.h"
+#include "src/platform/windows/display_vram.h"
+#include "src/platform/windows/misc.h"
+#include "src/platform/windows/virtual_display.h"
 
 extern "C" {
-  #include <libavutil/hwcontext_d3d11va.h>
+#include <libavutil/hwcontext_d3d11va.h>
 }
-#endif
 
 using namespace std::literals;
 
@@ -56,11 +54,9 @@ namespace video {
 
   namespace {
     std::string active_output_name() {
-#ifdef _WIN32
       if (auto runtime_output_name = config::runtime_output_name_override()) {
         return *runtime_output_name;
       }
-#endif
       return config::video.output_name;
     }
 
@@ -93,7 +89,6 @@ namespace video {
       return false;
     }
 
-#ifdef _WIN32
     void wait_for_recent_display_apply_stability() {
       constexpr auto kFallbackSettleWindow = std::chrono::milliseconds(1500);
       auto elapsed = std::chrono::milliseconds(display_helper_integration::ms_since_last_apply());
@@ -254,14 +249,11 @@ namespace video {
 
       return false;
     }
-#endif
 
     bool is_placeholder_capture_image(const platf::img_t &img) {
-#ifdef _WIN32
       if (auto d3d_img = dynamic_cast<const platf::dxgi::img_d3d_t *>(&img)) {
         return d3d_img->dummy;
       }
-#endif
 
       return false;
     }
@@ -892,7 +884,6 @@ namespace video {
   auto capture_thread_async = safe::make_shared<capture_thread_async_ctx_t>(start_capture_async, end_capture_async);  ///< Capture thread async.
   auto capture_thread_sync = safe::make_shared<capture_thread_sync_ctx_t>(start_capture_sync, end_capture_sync);  ///< Capture thread sync.
 
-#ifdef _WIN32
   /**
    * @brief NVENC.
    */
@@ -934,106 +925,7 @@ namespace video {
     },
     PARALLEL_ENCODING | REF_FRAMES_INVALIDATION | YUV444_SUPPORT | ASYNC_TEARDOWN  // flags
   };
-#elif !defined(__APPLE__)
-  encoder_t nvenc {
-    "nvenc"sv,
-    std::make_unique<encoder_platform_formats_avcodec>(
-  #ifdef _WIN32
-      AV_HWDEVICE_TYPE_D3D11VA,
-      AV_HWDEVICE_TYPE_NONE,
-      AV_PIX_FMT_D3D11,
-  #else
-      AV_HWDEVICE_TYPE_CUDA,
-      AV_HWDEVICE_TYPE_NONE,
-      AV_PIX_FMT_CUDA,
-  #endif
-      AV_PIX_FMT_NV12,
-      AV_PIX_FMT_P010,
-      AV_PIX_FMT_YUV444P,
-      AV_PIX_FMT_YUV444P16,
-  #ifdef _WIN32
-      dxgi_init_avcodec_hardware_input_buffer
-  #else
-      cuda_init_avcodec_hardware_input_buffer
-  #endif
-    ),
-    {
-      // Common options
-      {
-        {"delay"s, 0},
-        {"forced-idr"s, 1},
-        {"zerolatency"s, 1},
-        {"surfaces"s, 1},
-        {"cbr_padding"s, false},
-        {"preset"s, &config::video.nv_legacy.preset},
-        {"tune"s, NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY},
-        {"rc"s, NV_ENC_PARAMS_RC_CBR},
-        {"multipass"s, &config::video.nv_legacy.multipass},
-        {"aq"s, &config::video.nv_legacy.aq},
-      },
-      {},  // SDR-specific options
-      {},  // HDR-specific options
-      {},  // YUV444 SDR-specific options
-      {},  // YUV444 HDR-specific options
-      {},  // Fallback options
-      "av1_nvenc"s,
-    },
-    {
-      // Common options
-      {
-        {"delay"s, 0},
-        {"forced-idr"s, 1},
-        {"zerolatency"s, 1},
-        {"surfaces"s, 1},
-        {"cbr_padding"s, false},
-        {"preset"s, &config::video.nv_legacy.preset},
-        {"tune"s, NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY},
-        {"rc"s, NV_ENC_PARAMS_RC_CBR},
-        {"multipass"s, &config::video.nv_legacy.multipass},
-        {"aq"s, &config::video.nv_legacy.aq},
-      },
-      {
-        // SDR-specific options
-        {"profile"s, (int) nv::profile_hevc_e::main},
-      },
-      {
-        // HDR-specific options
-        {"profile"s, (int) nv::profile_hevc_e::main_10},
-      },
-      {},  // YUV444 SDR-specific options
-      {},  // YUV444 HDR-specific options
-      {},  // Fallback options
-      "hevc_nvenc"s,
-    },
-    {
-      {
-        {"delay"s, 0},
-        {"forced-idr"s, 1},
-        {"zerolatency"s, 1},
-        {"surfaces"s, 1},
-        {"cbr_padding"s, false},
-        {"preset"s, &config::video.nv_legacy.preset},
-        {"tune"s, NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY},
-        {"rc"s, NV_ENC_PARAMS_RC_CBR},
-        {"coder"s, &config::video.nv_legacy.h264_coder},
-        {"multipass"s, &config::video.nv_legacy.multipass},
-        {"aq"s, &config::video.nv_legacy.aq},
-      },
-      {
-        // SDR-specific options
-        {"profile"s, (int) nv::profile_h264_e::high},
-      },
-      {},  // HDR-specific options
-      {},  // YUV444 SDR-specific options
-      {},  // YUV444 HDR-specific options
-      {},  // Fallback options
-      "h264_nvenc"s,
-    },
-    PARALLEL_ENCODING | YUV444_SUPPORT
-  };
-#endif
 
-#ifdef _WIN32
   /**
    * @brief Quicksync.
    */
@@ -1315,7 +1207,6 @@ namespace video {
     },
     PARALLEL_ENCODING | FIXED_GOP_SIZE  // MF encoder doesn't support on-demand IDR frames
   };
-#endif
 
   /**
    * @brief Software.
@@ -1390,235 +1281,11 @@ namespace video {
     H264_ONLY | PARALLEL_ENCODING | ALWAYS_REPROBE | YUV444_SUPPORT
   };
 
-#if defined(__linux__) || defined(linux) || defined(__linux) || defined(__FreeBSD__)
-  /**
-   * @brief VA-API.
-   */
-  encoder_t vaapi {
-    "vaapi"sv,
-    std::make_unique<encoder_platform_formats_avcodec>(
-      AV_HWDEVICE_TYPE_VAAPI,
-      AV_HWDEVICE_TYPE_NONE,
-      AV_PIX_FMT_VAAPI,
-      AV_PIX_FMT_NV12,
-      AV_PIX_FMT_P010,
-      AV_PIX_FMT_NONE,
-      AV_PIX_FMT_NONE,
-      vaapi_init_avcodec_hardware_input_buffer
-    ),
-    {
-      // Common options
-      {
-        {"async_depth"s, 1},
-        {"blbrc"s, &config::video.vaapi.blbrc},
-        {"idr_interval"s, std::numeric_limits<int>::max()},
-      },
-      {},  // SDR-specific options
-      {},  // HDR-specific options
-      {},  // YUV444 SDR-specific options
-      {},  // YUV444 HDR-specific options
-      {},  // Fallback options
-      "av1_vaapi"s,
-    },
-    {
-      // Common options
-      {
-        {"async_depth"s, 1},
-        {"blbrc"s, &config::video.vaapi.blbrc},
-        {"sei"s, 0},
-        {"idr_interval"s, std::numeric_limits<int>::max()},
-      },
-      {},  // SDR-specific options
-      {},  // HDR-specific options
-      {},  // YUV444 SDR-specific options
-      {},  // YUV444 HDR-specific options
-      {},  // Fallback options
-      "hevc_vaapi"s,
-    },
-    {
-      // Common options
-      {
-        {"async_depth"s, 1},
-        {"blbrc"s, &config::video.vaapi.blbrc},
-        {"sei"s, 0},
-        {"idr_interval"s, std::numeric_limits<int>::max()},
-      },
-      {},  // SDR-specific options
-      {},  // HDR-specific options
-      {},  // YUV444 SDR-specific options
-      {},  // YUV444 HDR-specific options
-      {},  // Fallback options
-      "h264_vaapi"s,
-    },
-    // RC buffer size will be set in platform code if supported
-    LIMITED_GOP_SIZE | PARALLEL_ENCODING | NO_RC_BUF_LIMIT
-  };
-
-  #ifdef SUNSHINE_BUILD_VULKAN
-  encoder_t vulkan {
-    "vulkan"sv,
-    std::make_unique<encoder_platform_formats_avcodec>(
-      AV_HWDEVICE_TYPE_VULKAN,
-      AV_HWDEVICE_TYPE_NONE,
-      AV_PIX_FMT_VULKAN,
-      AV_PIX_FMT_NV12,
-      AV_PIX_FMT_P010,
-      AV_PIX_FMT_NONE,
-      AV_PIX_FMT_NONE,
-      vulkan_init_avcodec_hardware_input_buffer
-    ),
-    {
-      // AV1
-      {
-        {"idr_interval"s, std::numeric_limits<int>::max()},
-        {"tune"s, &config::video.vk.tune},
-        {"rc_mode"s, &config::video.vk.rc_mode},
-        {"units"s, 0},
-        {"usage"s, "stream"s},
-        {"content"s, "rendered"s},
-        {"async_depth"s, 1},
-      },
-      {},  // SDR-specific options
-      {},  // HDR-specific options
-      {},  // YUV444 SDR-specific options
-      {},  // YUV444 HDR-specific options
-      {},  // Fallback options
-      "av1_vulkan"s,
-    },
-    {
-      // HEVC
-      {
-        {"idr_interval"s, std::numeric_limits<int>::max()},
-        {"tune"s, &config::video.vk.tune},
-        {"rc_mode"s, &config::video.vk.rc_mode},
-        {"units"s, 0},
-        {"usage"s, "stream"s},
-        {"content"s, "rendered"s},
-        {"async_depth"s, 1},
-      },
-      {},  // SDR-specific options
-      {},  // HDR-specific options
-      {},  // YUV444 SDR-specific options
-      {},  // YUV444 HDR-specific options
-      {},  // Fallback options
-      "hevc_vulkan"s,
-    },
-    {
-      // H.264
-      {
-        {"idr_interval"s, std::numeric_limits<int>::max()},
-        {"tune"s, &config::video.vk.tune},
-        {"rc_mode"s, &config::video.vk.rc_mode},
-        {"units"s, 0},
-        {"usage"s, "stream"s},
-        {"content"s, "rendered"s},
-        {"async_depth"s, 1},
-      },
-      {},  // SDR-specific options
-      {},  // HDR-specific options
-      {},  // YUV444 SDR-specific options
-      {},  // YUV444 HDR-specific options
-      {},  // Fallback options
-      "h264_vulkan"s,
-    },
-    LIMITED_GOP_SIZE | PARALLEL_ENCODING
-  };
-  #endif  // SUNSHINE_BUILD_VULKAN
-#endif  // linux
-
-#ifdef __APPLE__
-  /**
-   * @brief Videotoolbox.
-   */
-  encoder_t videotoolbox {
-    "videotoolbox"sv,
-    std::make_unique<encoder_platform_formats_avcodec>(
-      AV_HWDEVICE_TYPE_VIDEOTOOLBOX,
-      AV_HWDEVICE_TYPE_NONE,
-      AV_PIX_FMT_VIDEOTOOLBOX,
-      AV_PIX_FMT_NV12,
-      AV_PIX_FMT_P010,
-      AV_PIX_FMT_NONE,
-      AV_PIX_FMT_NONE,
-      vt_init_avcodec_hardware_input_buffer
-    ),
-    {
-      // Common options
-      {
-        {"allow_sw"s, &config::video.vt.vt_allow_sw},
-        {"require_sw"s, &config::video.vt.vt_require_sw},
-        {"realtime"s, &config::video.vt.vt_realtime},
-        {"prio_speed"s, 1},
-        {"max_ref_frames"s, 1},
-      },
-      {},  // SDR-specific options
-      {},  // HDR-specific options
-      {},  // YUV444 SDR-specific options
-      {},  // YUV444 HDR-specific options
-      {},  // Fallback options
-      "av1_videotoolbox"s,
-    },
-    {
-      // Common options
-      {
-        {"allow_sw"s, &config::video.vt.vt_allow_sw},
-        {"require_sw"s, &config::video.vt.vt_require_sw},
-        {"realtime"s, &config::video.vt.vt_realtime},
-        {"prio_speed"s, 1},
-        {"max_ref_frames"s, 1},
-      },
-      {},  // SDR-specific options
-      {},  // HDR-specific options
-      {},  // YUV444 SDR-specific options
-      {},  // YUV444 HDR-specific options
-      {},  // Fallback options
-      "hevc_videotoolbox"s,
-    },
-    {
-      // Common options
-      // Note: max_ref_frames is intentionally omitted for H.264 because
-      // VideoToolbox on Apple Silicon produces all-IDR output when
-      // ReferenceBufferCount=1 is set for H.264, causing massive bandwidth
-      // inflation (~3x) and frame drops. HEVC and AV1 are unaffected and
-      // retain max_ref_frames=1. See LizardByte/Sunshine#5013.
-      {
-        {"allow_sw"s, &config::video.vt.vt_allow_sw},
-        {"require_sw"s, &config::video.vt.vt_require_sw},
-        {"realtime"s, &config::video.vt.vt_realtime},
-        {"prio_speed"s, 1},
-      },
-      {},  // SDR-specific options
-      {},  // HDR-specific options
-      {},  // YUV444 SDR-specific options
-      {},  // YUV444 HDR-specific options
-      {
-        // Fallback options
-        {"flags"s, "-low_delay"},
-      },
-      "h264_videotoolbox"s,
-    },
-    PARALLEL_ENCODING
-  };
-#endif
-
   static const std::vector<encoder_t *> encoders {
-#ifndef __APPLE__
     &nvenc,
-#endif
-#ifdef _WIN32
     &quicksync,
     &amdvce,
     &mediafoundation,
-#endif
-#if defined(__linux__) || defined(linux) || defined(__linux) || defined(__FreeBSD__)
-  #ifdef SUNSHINE_BUILD_VULKAN
-    &vulkan,
-  #endif
-    &vaapi,
-#endif
-#ifdef __APPLE__
-    &videotoolbox,
-#endif
     &software
   };
 
@@ -1641,13 +1308,11 @@ namespace video {
     // may need time to settle. Use more retries with progressive delays.
     int max_attempts = 2;
     std::chrono::milliseconds base_delay = 200ms;
-#ifdef _WIN32
     const auto ms_since_apply = display_helper_integration::ms_since_last_apply();
     if (ms_since_apply < 5000) {
       max_attempts = 5;
       base_delay = 300ms;
     }
-#endif
 
     for (int x = 0; x < max_attempts; ++x) {
       disp.reset();
@@ -1692,7 +1357,6 @@ namespace video {
 
     // If we now have no displays, let's put the old display array back and fail
     if (display_names.empty() && !old_display_names.empty()) {
-#ifdef _WIN32
       // During a topology change (e.g. display helper just applied ensure_only_display),
       // DXGI may temporarily report no displays. Don't fall back to stale names that
       // include now-disabled physical displays — this causes the reinit loop to waste
@@ -1709,11 +1373,6 @@ namespace video {
         display_names = std::move(old_display_names);
         return;
       }
-#else
-      BOOST_LOG(error) << "No displays were found after reenumeration!"sv;
-      display_names = std::move(old_display_names);
-      return;
-#endif
     } else if (display_names.empty()) {
       display_names.emplace_back(output_name);
     }
@@ -1810,12 +1469,10 @@ namespace video {
     while (capture_ctx_queue->running()) {
       refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);
 
-#ifdef _WIN32
       if (!ensure_virtual_display_ready(display_names, display_p)) {
         std::this_thread::sleep_for(50ms);
         continue;
       }
-#endif
 
       disp = platf::display(encoder.platform_formats->dev_type, display_names[display_p], capture_ctxs.front().config);
       if (disp) {
@@ -2012,21 +1669,17 @@ namespace video {
               // only support a single display session per device/application.
               disp.reset();
 
-#ifdef _WIN32
               // Verified helper results end this wait immediately. If verification is
               // unavailable or fails, preserve the original fixed settling fallback.
               wait_for_recent_display_apply_stability();
-#endif
 
               // Refresh display names since a display removal might have caused the reinitialization
               refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);
 
-#ifdef _WIN32
               if (!ensure_virtual_display_ready(display_names, display_p)) {
                 std::this_thread::sleep_for(50ms);
                 continue;
               }
-#endif
 
               // Process any pending display switch with the new list of displays
               if (switch_display_event->peek()) {
@@ -2487,11 +2140,9 @@ namespace video {
         } else {
           ctx->rc_buffer_size = bitrate / std::max(1, config.framerate);
 
-#ifndef __APPLE__
           if (encoder.name == "nvenc" && config::video.nv_legacy.vbv_percentage_increase > 0) {
             ctx->rc_buffer_size += ctx->rc_buffer_size * config::video.nv_legacy.vbv_percentage_increase / 100;
           }
-#endif
         }
       }
 
@@ -3049,20 +2700,16 @@ namespace video {
     }
 
     while (encode_session_ctx_queue.running()) {
-#ifdef _WIN32
       // Verified helper results end this wait immediately. If verification is
       // unavailable or fails, preserve the original fixed settling fallback.
       wait_for_recent_display_apply_stability();
-#endif
       // Refresh display names since a display removal might have caused the reinitialization
       refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);
 
-#ifdef _WIN32
       if (!ensure_virtual_display_ready(display_names, display_p)) {
         std::this_thread::sleep_for(50ms);
         continue;
       }
-#endif
 
       // Process any pending display switch with the new list of displays
       if (switch_display_event->peek()) {
@@ -3964,43 +3611,6 @@ namespace video {
     return hw_device_buf;
   }
 
-#ifdef SUNSHINE_BUILD_VULKAN
-  using vulkan_init_avcodec_hardware_input_buffer_fn = int (*)(platf::avcodec_encode_device_t *encode_device, AVBufferRef **hw_device_buf);
-
-  util::Either<avcodec_buffer_t, int> vulkan_init_avcodec_hardware_input_buffer(platf::avcodec_encode_device_t *encode_device) {
-    avcodec_buffer_t hw_device_buf;
-
-    if (encode_device && encode_device->data) {
-      if (((vulkan_init_avcodec_hardware_input_buffer_fn) encode_device->data)(encode_device, &hw_device_buf)) {
-        return -1;
-      }
-      return hw_device_buf;
-    }
-
-    // Try render device path first, auto-detecting the GPU with a connected display
-    auto render_device = platf::resolve_render_device();
-
-    auto status = av_hwdevice_ctx_create(&hw_device_buf, AV_HWDEVICE_TYPE_VULKAN, render_device.c_str(), nullptr, 0);
-    if (status >= 0) {
-      BOOST_LOG(info) << "Using Vulkan device: "sv << render_device;
-      return hw_device_buf;
-    }
-
-    // Fallback: try device indices for multi-GPU systems
-    const std::array<const char *, 4> devices = {"1", "0", "2", "3"};
-    for (auto device : devices) {
-      status = av_hwdevice_ctx_create(&hw_device_buf, AV_HWDEVICE_TYPE_VULKAN, device, nullptr, 0);
-      if (status >= 0) {
-        BOOST_LOG(info) << "Using Vulkan device index: "sv << device;
-        return hw_device_buf;
-      }
-    }
-
-    BOOST_LOG(error) << "Failed to create a Vulkan device"sv;
-    return -1;
-  }
-#endif
-
   /**
    * @brief Initialize AVCodec hardware input buffers for CUDA.
    */
@@ -4033,7 +3643,6 @@ namespace video {
     return hw_device_buf;
   }
 
-#ifdef _WIN32
 }
 
 /**
@@ -4071,7 +3680,6 @@ namespace video {
 
     return ctx_buf;
   }
-#endif
 
   /**
    * @brief Start capture async.
@@ -4129,10 +3737,6 @@ namespace video {
         return platf::mem_type_e::dxgi;
       case AV_HWDEVICE_TYPE_VAAPI:
         return platf::mem_type_e::vaapi;
-#ifdef SUNSHINE_BUILD_VULKAN
-      case AV_HWDEVICE_TYPE_VULKAN:
-        return platf::mem_type_e::vulkan;
-#endif
       case AV_HWDEVICE_TYPE_CUDA:
         return platf::mem_type_e::cuda;
       case AV_HWDEVICE_TYPE_NONE:

@@ -1,32 +1,31 @@
 /**
  * @file src/platform/windows/ipc/display_settings_client.cpp
  */
-#ifdef _WIN32
 
-  // standard
-  #include <algorithm>
-  #include <array>
-  #include <atomic>
-  #include <chrono>
-  #include <cstdint>
-  #include <deque>
-  #include <functional>
-  #include <limits>
-  #include <memory>
-  #include <mutex>
-  #include <optional>
-  #include <span>
-  #include <string>
-  #include <utility>
-  #include <vector>
+// standard
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
 
-  #include <nlohmann/json.hpp>
+#include <nlohmann/json.hpp>
 
-  // local
-  #include "display_settings_client.h"
-  #include "src/globals.h"
-  #include "src/logging.h"
-  #include "src/platform/windows/ipc/pipes.h"
+// local
+#include "display_settings_client.h"
+#include "src/globals.h"
+#include "src/logging.h"
+#include "src/platform/windows/ipc/pipes.h"
 
 namespace platf::display_helper_client {
 
@@ -1493,5 +1492,3 @@ namespace platf::display_helper_client {
     return send_serialized_within(session, MsgType::Ping, payload, deadline);
   }
 }  // namespace platf::display_helper_client
-
-#endif

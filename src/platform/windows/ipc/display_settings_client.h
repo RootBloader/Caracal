@@ -4,12 +4,10 @@
  */
 #pragma once
 
-#ifdef _WIN32
-
-  #include <cstdint>
-  #include <functional>
-  #include <optional>
-  #include <string>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
 
 namespace platf::display_helper_client {
   // Send APPLY with JSON payload (SingleDisplayConfiguration). Every request
@@ -84,5 +82,3 @@ namespace platf::display_helper_client {
   // Reset the cached connection so the next send will reconnect.
   void reset_connection();
 }  // namespace platf::display_helper_client
-
-#endif

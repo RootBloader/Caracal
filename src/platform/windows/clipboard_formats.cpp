@@ -3,31 +3,30 @@
  * @brief Image conversions between the Mac's pasteboard types and the formats
  * Windows applications read.
  */
-#ifdef _WIN32
 
-  // local includes
-  #include "clipboard_formats.h"
+// local includes
+#include "clipboard_formats.h"
 
-  #include "src/logging.h"
-  #include "src/utility.h"
+#include "src/logging.h"
+#include "src/utility.h"
 
-  // standard includes
-  #include <algorithm>
-  #include <cctype>
-  #include <cstdint>
-  #include <cstring>
-  #include <cwctype>
-  #include <optional>
-  #include <vector>
+// standard includes
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <cstring>
+#include <cwctype>
+#include <optional>
+#include <vector>
 
-  // platform includes
-  // clang-format off
-  #include <winsock2.h>
-  #include <windows.h>
-  #include <objbase.h>
-  #include <wincodec.h>
-  #include <wincrypt.h>
-  // clang-format on
+// platform includes
+// clang-format off
+#include <winsock2.h>
+#include <windows.h>
+#include <objbase.h>
+#include <wincodec.h>
+#include <wincrypt.h>
+// clang-format on
 
 using namespace std::literals;
 
@@ -532,5 +531,3 @@ namespace platf::clipboard_formats {
   }
 
 }  // namespace platf::clipboard_formats
-
-#endif

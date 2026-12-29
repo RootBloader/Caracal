@@ -42,21 +42,19 @@
  */
 #pragma once
 
-#ifdef _WIN32
+// standard includes
+#include <cstdint>
+#include <functional>
+#include <string>
 
-  // standard includes
-  #include <cstdint>
-  #include <functional>
-  #include <string>
-
-  // platform includes
-  // winsock2.h before windows.h, the same order foreground_app.h uses. This
-  // header is reached from translation units that also pull in Boost.Asio, and
-  // windows.h drags in the original winsock.h if it gets there first.
-  // clang-format off
-  #include <winsock2.h>
-  #include <windows.h>
-  // clang-format on
+// platform includes
+// winsock2.h before windows.h, the same order foreground_app.h uses. This
+// header is reached from translation units that also pull in Boost.Asio, and
+// windows.h drags in the original winsock.h if it gets there first.
+// clang-format off
+#include <winsock2.h>
+#include <windows.h>
+// clang-format on
 
 namespace platf::clipboard {
 
@@ -132,5 +130,3 @@ namespace platf::clipboard {
   bool handle_message(HWND window, UINT message, WPARAM wparam, LPARAM lparam, LRESULT &result);
 
 }  // namespace platf::clipboard
-
-#endif

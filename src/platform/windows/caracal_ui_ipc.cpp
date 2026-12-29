@@ -2,48 +2,47 @@
  * @file src/platform/windows/caracal_ui_ipc.cpp
  * @brief The bridge, served over a named pipe to a UI in another session.
  */
-#ifdef _WIN32
 
-  // standard includes
-  #include <algorithm>
-  #include <atomic>
-  #include <chrono>
-  #include <condition_variable>
-  #include <cstdint>
-  #include <cstdlib>
-  #include <cstring>
-  #include <filesystem>
-  #include <memory>
-  #include <mutex>
-  #include <optional>
-  #include <span>
-  #include <string>
-  #include <string_view>
-  #include <thread>
-  #include <unordered_map>
-  #include <unordered_set>
-  #include <vector>
+// standard includes
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
-  #include <nlohmann/json.hpp>
+#include <nlohmann/json.hpp>
 
-  // local includes
-  #include "src/caracal_bridge.h"
-  #include "src/logging.h"
-  #include "src/platform/windows/caracal_ui.h"
-  #include "src/platform/windows/caracal_ui_ipc.h"
-  #include "src/platform/windows/clipboard.h"
-  #include "src/platform/windows/clipboard_host.h"
-  #include "src/platform/windows/clipboard_promise.h"
-  #include "src/platform/windows/utf_utils.h"
-  #include "src/platform/windows/ipc/pipes.h"
-  #include "src/platform/windows/misc.h"
+// local includes
+#include "src/caracal_bridge.h"
+#include "src/logging.h"
+#include "src/platform/windows/caracal_ui.h"
+#include "src/platform/windows/caracal_ui_ipc.h"
+#include "src/platform/windows/clipboard.h"
+#include "src/platform/windows/clipboard_host.h"
+#include "src/platform/windows/clipboard_promise.h"
+#include "src/platform/windows/utf_utils.h"
+#include "src/platform/windows/ipc/pipes.h"
+#include "src/platform/windows/misc.h"
 
-  // platform includes
-  // clang-format off
-  #include <windows.h>
-  #include <userenv.h>
-  #include <wtsapi32.h>
-  // clang-format on
+// platform includes
+// clang-format off
+#include <windows.h>
+#include <userenv.h>
+#include <wtsapi32.h>
+// clang-format on
 
 using namespace std::literals;
 
@@ -1660,5 +1659,3 @@ namespace caracal_ui_ipc {
   }
 
 }  // namespace caracal_ui_ipc
-
-#endif  // _WIN32

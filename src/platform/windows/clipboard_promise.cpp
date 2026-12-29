@@ -2,33 +2,32 @@
  * @file src/platform/windows/clipboard_promise.cpp
  * @brief A file on the Windows clipboard whose bytes do not exist yet.
  */
-#ifdef _WIN32
 
-  // local includes
-  #include "clipboard_promise.h"
+// local includes
+#include "clipboard_promise.h"
 
-  // FILEGROUPDESCRIPTORW, CFSTR_FILECONTENTS, SHCreateStdEnumFmtEtc.
-  #include <shlobj.h>
-  // IDataObjectAsyncCapability.
-  #include <shldisp.h>
+// FILEGROUPDESCRIPTORW, CFSTR_FILECONTENTS, SHCreateStdEnumFmtEtc.
+#include <shlobj.h>
+// IDataObjectAsyncCapability.
+#include <shldisp.h>
 
-  #include "src/logging.h"
-  #include "src/utility.h"
-  #include "utf_utils.h"
+#include "src/logging.h"
+#include "src/utility.h"
+#include "utf_utils.h"
 
-  // standard includes
-  #include <algorithm>
-  #include <atomic>
-  #include <chrono>
-  #include <condition_variable>
-  #include <cstring>
-  #include <deque>
-  #include <functional>
-  #include <mutex>
-  #include <new>
-  #include <string>
-  #include <thread>
-  #include <vector>
+// standard includes
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <new>
+#include <string>
+#include <thread>
+#include <vector>
 
 using namespace std::literals;
 
@@ -1071,5 +1070,3 @@ namespace platf::clipboard {
   }
 
 }  // namespace platf::clipboard
-
-#endif

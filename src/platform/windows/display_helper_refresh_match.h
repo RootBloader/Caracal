@@ -18,20 +18,18 @@
  */
 #pragma once
 
-#ifdef _WIN32
+// standard includes
+#include <cmath>
+#include <limits>
+#include <variant>
 
-  // standard includes
-  #include <cmath>
-  #include <limits>
-  #include <variant>
-
-  // lib includes
-  // Note: win_api_utils.h reaches windows.h, so in a translation unit that also
-  // uses winsock2 this header has to come after whatever includes winsock2.h
-  // first. It does not force the ordering itself, because the two consumers
-  // disagree about which arrives first and forcing it here only moves the warning.
-  #include <display_device/types.h>
-  #include <display_device/windows/win_api_utils.h>
+// lib includes
+// Note: win_api_utils.h reaches windows.h, so in a translation unit that also
+// uses winsock2 this header has to come after whatever includes winsock2.h
+// first. It does not force the ordering itself, because the two consumers
+// disagree about which arrives first and forcing it here only moves the warning.
+#include <display_device/types.h>
+#include <display_device/windows/win_api_utils.h>
 
 namespace display_helper {
 
@@ -89,5 +87,3 @@ namespace display_helper {
   }
 
 }  // namespace display_helper
-
-#endif  // _WIN32

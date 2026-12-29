@@ -15,9 +15,7 @@
 
 // local includes
 #include "caracal_bridge.h"
-#ifdef _WIN32
-  #include "platform/windows/clipboard_host.h"
-#endif
+#include "platform/windows/clipboard_host.h"
 #include "config.h"
 #include "entry_handler.h"
 #include "extensions.h"
@@ -27,15 +25,13 @@
 #include "nvhttp.h"
 #include "platform/common.h"
 
-#ifdef _WIN32
-  // platform includes
-  // clang-format off
-  #include <windows.h>
-  // clang-format on
+// platform includes
+// clang-format off
+#include <windows.h>
+// clang-format on
 
-  // local includes
-  #include "platform/windows/caracal_ui.h"
-#endif
+// local includes
+#include "platform/windows/caracal_ui.h"
 
 using namespace std::literals;
 
@@ -204,7 +200,6 @@ namespace caracal_bridge {
       }
     }
 
-#ifdef _WIN32
     /**
      * @brief Whether this process holds the LocalSystem token, which is what a
      *        service-hosted host runs as. The UI uses it to decide where its own
@@ -235,7 +230,6 @@ namespace caracal_bridge {
       CloseHandle(token);
       return result;
     }
-#endif
 
     const char *api_host_status() noexcept {
       const call_guard guard;
@@ -255,18 +249,12 @@ namespace caracal_bridge {
                            .count();
         j["uptime_seconds"] = started ? (now - started) : 0;
 
-#ifdef _WIN32
         DWORD session = 0;
         ProcessIdToSessionId(GetCurrentProcessId(), &session);
         j["session_id"] = static_cast<int>(session);
         j["running_as_system"] = running_as_system();
         // The console-versus-service test the whole shutdown contract turns on.
         j["has_console"] = GetConsoleWindow() != nullptr;
-#else
-        j["session_id"] = 0;
-        j["running_as_system"] = false;
-        j["has_console"] = true;
-#endif
         return dup_utf8(j.dump());
       } catch (const std::exception &e) {
         return err_json(__func__, e.what());
@@ -283,14 +271,12 @@ namespace caracal_bridge {
       BOOST_LOG(info) << "Quit requested from the Caracal UI"sv;
 
       int code = 0;
-#ifdef _WIN32
       // Without a console we are service-hosted, and only this exit code tells
       // the service to stop rather than respawn the host. It is the single
       // thing that makes Quit mean quit.
       if (GetConsoleWindow() == nullptr) {
         code = ERROR_SHUTDOWN_IN_PROGRESS;
       }
-#endif
       run_detached("the shutdown", [code]() {
         lifetime::exit_sunshine(code, true);
       });
@@ -314,10 +300,8 @@ namespace caracal_bridge {
       }
       try {
         BOOST_LOG(info) << "Caracal UI reported ready"sv;
-#ifdef _WIN32
         // Stops the watchdog handing this host's tray to the C++ fallback.
         caracal_ui::notify_ui_ready();
-#endif
         // A shortcut click can land before the UI has a sink. The request is
         // latched rather than dropped, and drained here.
         if (g_show_ui_pending.exchange(false, std::memory_order_acq_rel)) {
@@ -560,13 +544,8 @@ namespace caracal_bridge {
         return closed_json();
       }
       try {
-  #ifdef _WIN32
         const auto reply = platf::clipboard_host::handle_from_satellite(json_utf8 ? json_utf8 : "");
         return reply.empty() ? nullptr : dup_utf8(reply);
-  #else
-        (void) json_utf8;
-        return nullptr;
-  #endif
       } catch (const std::exception &e) {
         return err_json(__func__, e.what());
       } catch (...) {

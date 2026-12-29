@@ -15,17 +15,15 @@
 #include "extensions.h"
 #include "logging.h"
 
-#ifdef _WIN32
-  // lib includes
-  #include <boost/filesystem.hpp>
-  #include <boost/process/v1.hpp>
+// lib includes
+#include <boost/filesystem.hpp>
+#include <boost/process/v1.hpp>
 
-  // local includes
-  #include "platform/common.h"
-  #include "platform/windows/misc.h"
-  #include "platform/windows/steam_audio.h"
-  #include "platform/windows/virtual_display.h"
-#endif
+// local includes
+#include "platform/common.h"
+#include "platform/windows/misc.h"
+#include "platform/windows/steam_audio.h"
+#include "platform/windows/virtual_display.h"
 
 using namespace std::literals;
 
@@ -51,8 +49,6 @@ namespace extensions {
     {"steam_audio_speakers", "Steam Streaming Speakers", "The sink host audio is captured through. Without it Caracal captures whatever your default output device is, and everything else on the machine hears the stream too."},
     {"steam_audio_microphone", "Steam Streaming Microphone", "The source client mic passthrough will use. Nothing else needs it."},
   };
-
-#ifdef _WIN32
 
   /**
    * @brief Map an extension id to the Steam audio device it stands for.
@@ -178,18 +174,6 @@ namespace extensions {
     return {result.no_source ? install_outcome_e::refused : install_outcome_e::failed, 0, result.error};
   }
 
-#else
-
-  vigembus_status_t vigembus_status() {
-    return {false, "", false, ""};
-  }
-
-  install_result_t vigembus_install() {
-    return {install_outcome_e::refused, 0, "ViGEmBus is only available on Windows"};
-  }
-
-#endif
-
   nlohmann::json list_json() {
     nlohmann::json list = nlohmann::json::array();
 
@@ -200,12 +184,7 @@ namespace extensions {
       entry["id"] = "vigembus";
       entry["name"] = "ViGEmBus virtual gamepad driver";
       entry["installed"] = status.installed;
-#ifdef _WIN32
       entry["installable"] = true;
-#else
-      entry["installable"] = false;
-      entry["error"] = "ViGEmBus is only available on Windows";
-#endif
       entry["version"] = status.version;
       entry["packaged_version"] = status.packaged_version;
       entry["version_compatible"] = status.version_compatible;
@@ -216,15 +195,12 @@ namespace extensions {
     // Steam streaming audio: the Speakers sink and the Microphone source, one
     // row each. Steam's driver files are used when they are there; Caracal's
     // packaged copies are used when they are not.
-#ifdef _WIN32
     auto audio_status = platf::steam_audio::status();
-#endif
     for (const auto &row : STEAM_AUDIO_ROWS) {
       nlohmann::json entry;
       entry["id"] = row.id;
       entry["name"] = row.name;
       entry["hint"] = row.hint;
-#ifdef _WIN32
       entry["installable"] = true;
       const auto &device = platf::steam_audio::device_of(audio_status, *steam_audio_device(row.id));
       entry["installed"] = device.present;
@@ -237,11 +213,6 @@ namespace extensions {
       if (!audio_status.error.empty()) {
         entry["error"] = audio_status.error;
       }
-#else
-      entry["installable"] = false;
-      entry["installed"] = false;
-      entry["error"] = "Steam streaming audio is only available on Windows";
-#endif
       list.push_back(entry);
     }
 
@@ -251,11 +222,7 @@ namespace extensions {
       entry["id"] = "virtual_display";
       entry["name"] = "Virtual display driver";
       entry["installable"] = false;
-#ifdef _WIN32
       entry["installed"] = VDISPLAY::isVirtualDisplayDriverInstalled();
-#else
-      entry["installed"] = false;
-#endif
       entry["hint"] = "State only. The Headless toggle turns it on and off; it is never installed from here.";
       list.push_back(entry);
     }
@@ -271,17 +238,12 @@ namespace extensions {
     }
 
     if (id == STEAM_AUDIO_ROWS[0].id || id == STEAM_AUDIO_ROWS[1].id) {
-#ifdef _WIN32
       return steam_audio_install(*steam_audio_device(id));
-#else
-      return {install_outcome_e::refused, 0, "Steam streaming audio is only available on Windows"};
-#endif
     }
 
     // The old id, from before the two devices were separated. It still works
     // from the command line, and installs whichever of the two is missing.
     if (id == "steam_audio") {
-#ifdef _WIN32
       auto audio_status = platf::steam_audio::status();
       for (const auto &row : STEAM_AUDIO_ROWS) {
         auto device = *steam_audio_device(row.id);
@@ -297,9 +259,6 @@ namespace extensions {
         }
       }
       return {install_outcome_e::ok, 0, ""};
-#else
-      return {install_outcome_e::refused, 0, "Steam streaming audio is only available on Windows"};
-#endif
     }
 
     if (id == "virtual_display") {

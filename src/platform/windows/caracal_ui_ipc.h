@@ -26,10 +26,8 @@
  */
 #pragma once
 
-#ifdef _WIN32
-
-  // local includes
-  #include "src/caracal_bridge.h"
+// local includes
+#include "src/caracal_bridge.h"
 
 namespace caracal_ui_ipc {
   /**
@@ -123,5 +121,3 @@ namespace caracal_ui_ipc {
   bool launch_satellite_here();
 
 }  // namespace caracal_ui_ipc
-
-#endif  // _WIN32

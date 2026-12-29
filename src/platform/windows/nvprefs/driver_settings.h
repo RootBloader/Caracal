@@ -19,19 +19,15 @@
 // makes nvapi_lite_salend.h a no-op, preserving the SAL macro definitions throughout.
 // After nvapi.h, we include nvapi_lite_salend.h explicitly (without __NVAPI_EMPTY_SAL)
 // to clean up the SAL macros and prevent them from polluting subsequent includes.
-#if defined(__GNUC__)
-  #define __NVAPI_EMPTY_SAL
-#endif
+#define __NVAPI_EMPTY_SAL
 
 #include <nvapi.h>
 #include <NvApiDriverSettings.h>
 
-#if defined(__GNUC__)
-  #undef __NVAPI_EMPTY_SAL
-  // Clean up SAL macros that nvapi_lite_salstart.h defined and salend.h was
-  // prevented from cleaning up (due to __NVAPI_EMPTY_SAL above).
-  #include <nvapi_lite_salend.h>
-#endif
+#undef __NVAPI_EMPTY_SAL
+// Clean up SAL macros that nvapi_lite_salstart.h defined and salend.h was
+// prevented from cleaning up (due to __NVAPI_EMPTY_SAL above).
+#include <nvapi_lite_salend.h>
 // clang-format on
 
 namespace nvprefs {

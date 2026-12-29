@@ -35,21 +35,12 @@
 #include "rtsp.h"
 #include "utility.h"
 
-#ifdef _WIN32
-  #include <shellapi.h>
+#include <shellapi.h>
 
-  #include "src/platform/windows/caracal_ui_ipc.h"
-#endif
+#include "src/platform/windows/caracal_ui_ipc.h"
 
-#if !defined(__ANDROID__) && !defined(__APPLE__)
-  // For NVENC legacy constants
-  #include <ffnvcodec/nvEncodeAPI.h>
-#endif
-
-#if (defined(linux) || defined(__FreeBSD__)) && !defined(DOXYGEN)
-  // For VAAPI rate control types
-  #include <va/va.h>
-#endif
+// For NVENC legacy constants
+#include <ffnvcodec/nvEncodeAPI.h>
 
 namespace fs = std::filesystem;
 using namespace std::literals;
@@ -106,55 +97,12 @@ namespace config {
   }  // namespace nv
 
   namespace amd {
-#if !defined(_WIN32) || defined(DOXYGEN)
-    // values accurate as of 27/12/2022, but aren't strictly necessary for MacOS build
-    constexpr int AMF_VIDEO_ENCODER_AV1_QUALITY_PRESET_SPEED = 100;  ///< Fallback AMF enum value for av1 quality preset speed.
-    constexpr int AMF_VIDEO_ENCODER_AV1_QUALITY_PRESET_QUALITY = 30;  ///< Fallback AMF enum value for av1 quality preset quality.
-    constexpr int AMF_VIDEO_ENCODER_AV1_QUALITY_PRESET_BALANCED = 70;  ///< Fallback AMF enum value for av1 quality preset balanced.
-    constexpr int AMF_VIDEO_ENCODER_HEVC_QUALITY_PRESET_SPEED = 10;  ///< Fallback AMF enum value for hevc quality preset speed.
-    constexpr int AMF_VIDEO_ENCODER_HEVC_QUALITY_PRESET_QUALITY = 0;  ///< Fallback AMF enum value for hevc quality preset quality.
-    constexpr int AMF_VIDEO_ENCODER_HEVC_QUALITY_PRESET_BALANCED = 5;  ///< Fallback AMF enum value for hevc quality preset balanced.
-    constexpr int AMF_VIDEO_ENCODER_QUALITY_PRESET_SPEED = 1;  ///< Fallback AMF enum value for quality preset speed.
-    constexpr int AMF_VIDEO_ENCODER_QUALITY_PRESET_QUALITY = 2;  ///< Fallback AMF enum value for quality preset quality.
-    constexpr int AMF_VIDEO_ENCODER_QUALITY_PRESET_BALANCED = 0;  ///< Fallback AMF enum value for quality preset balanced.
-    constexpr int AMF_VIDEO_ENCODER_AV1_RATE_CONTROL_METHOD_CONSTANT_QP = 0;  ///< Fallback AMF enum value for av1 rate control method constant qp.
-    constexpr int AMF_VIDEO_ENCODER_AV1_RATE_CONTROL_METHOD_CBR = 3;  ///< Fallback AMF enum value for av1 rate control method cbr.
-    constexpr int AMF_VIDEO_ENCODER_AV1_RATE_CONTROL_METHOD_PEAK_CONSTRAINED_VBR = 2;  ///< Fallback AMF enum value for av1 rate control method peak constrained vbr.
-    constexpr int AMF_VIDEO_ENCODER_AV1_RATE_CONTROL_METHOD_LATENCY_CONSTRAINED_VBR = 1;  ///< Fallback AMF enum value for av1 rate control method latency constrained vbr.
-    constexpr int AMF_VIDEO_ENCODER_HEVC_RATE_CONTROL_METHOD_CONSTANT_QP = 0;  ///< Fallback AMF enum value for hevc rate control method constant qp.
-    constexpr int AMF_VIDEO_ENCODER_HEVC_RATE_CONTROL_METHOD_CBR = 3;  ///< Fallback AMF enum value for hevc rate control method cbr.
-    constexpr int AMF_VIDEO_ENCODER_HEVC_RATE_CONTROL_METHOD_PEAK_CONSTRAINED_VBR = 2;  ///< Fallback AMF enum value for hevc rate control method peak constrained vbr.
-    constexpr int AMF_VIDEO_ENCODER_HEVC_RATE_CONTROL_METHOD_LATENCY_CONSTRAINED_VBR = 1;  ///< Fallback AMF enum value for hevc rate control method latency constrained vbr.
-    constexpr int AMF_VIDEO_ENCODER_RATE_CONTROL_METHOD_CONSTANT_QP = 0;  ///< Fallback AMF enum value for rate control method constant qp.
-    constexpr int AMF_VIDEO_ENCODER_RATE_CONTROL_METHOD_CBR = 1;  ///< Fallback AMF enum value for rate control method cbr.
-    constexpr int AMF_VIDEO_ENCODER_RATE_CONTROL_METHOD_PEAK_CONSTRAINED_VBR = 2;  ///< Fallback AMF enum value for rate control method peak constrained vbr.
-    constexpr int AMF_VIDEO_ENCODER_RATE_CONTROL_METHOD_LATENCY_CONSTRAINED_VBR = 3;  ///< Fallback AMF enum value for rate control method latency constrained vbr.
-    constexpr int AMF_VIDEO_ENCODER_AV1_USAGE_TRANSCODING = 0;  ///< Fallback AMF enum value for av1 usage transcoding.
-    constexpr int AMF_VIDEO_ENCODER_AV1_USAGE_LOW_LATENCY = 1;  ///< Fallback AMF enum value for av1 usage low latency.
-    constexpr int AMF_VIDEO_ENCODER_AV1_USAGE_ULTRA_LOW_LATENCY = 2;  ///< Fallback AMF enum value for av1 usage ultra low latency.
-    constexpr int AMF_VIDEO_ENCODER_AV1_USAGE_WEBCAM = 3;  ///< Fallback AMF enum value for av1 usage webcam.
-    constexpr int AMF_VIDEO_ENCODER_AV1_USAGE_LOW_LATENCY_HIGH_QUALITY = 5;  ///< Fallback AMF enum value for av1 usage low latency high quality.
-    constexpr int AMF_VIDEO_ENCODER_HEVC_USAGE_TRANSCODING = 0;  ///< Fallback AMF enum value for hevc usage transcoding.
-    constexpr int AMF_VIDEO_ENCODER_HEVC_USAGE_ULTRA_LOW_LATENCY = 1;  ///< Fallback AMF enum value for hevc usage ultra low latency.
-    constexpr int AMF_VIDEO_ENCODER_HEVC_USAGE_LOW_LATENCY = 2;  ///< Fallback AMF enum value for hevc usage low latency.
-    constexpr int AMF_VIDEO_ENCODER_HEVC_USAGE_WEBCAM = 3;  ///< Fallback AMF enum value for hevc usage webcam.
-    constexpr int AMF_VIDEO_ENCODER_HEVC_USAGE_LOW_LATENCY_HIGH_QUALITY = 5;  ///< Fallback AMF enum value for hevc usage low latency high quality.
-    constexpr int AMF_VIDEO_ENCODER_USAGE_TRANSCODING = 0;  ///< Fallback AMF enum value for usage transcoding.
-    constexpr int AMF_VIDEO_ENCODER_USAGE_ULTRA_LOW_LATENCY = 1;  ///< Fallback AMF enum value for usage ultra low latency.
-    constexpr int AMF_VIDEO_ENCODER_USAGE_LOW_LATENCY = 2;  ///< Fallback AMF enum value for usage low latency.
-    constexpr int AMF_VIDEO_ENCODER_USAGE_WEBCAM = 3;  ///< Fallback AMF enum value for usage webcam.
-    constexpr int AMF_VIDEO_ENCODER_USAGE_LOW_LATENCY_HIGH_QUALITY = 5;  ///< Fallback AMF enum value for usage low latency high quality.
-    constexpr int AMF_VIDEO_ENCODER_UNDEFINED = 0;  ///< Fallback AMF enum value for undefined.
-    constexpr int AMF_VIDEO_ENCODER_CABAC = 1;  ///< Fallback AMF enum value for cabac.
-    constexpr int AMF_VIDEO_ENCODER_CALV = 2;  ///< Fallback AMF enum value for calv.
-#else
-  #ifdef _GLIBCXX_USE_C99_INTTYPES
-    #undef _GLIBCXX_USE_C99_INTTYPES
-  #endif
-  #include <AMF/components/VideoEncoderAV1.h>
-  #include <AMF/components/VideoEncoderHEVC.h>
-  #include <AMF/components/VideoEncoderVCE.h>
+#ifdef _GLIBCXX_USE_C99_INTTYPES
+  #undef _GLIBCXX_USE_C99_INTTYPES
 #endif
+#include <AMF/components/VideoEncoderAV1.h>
+#include <AMF/components/VideoEncoderHEVC.h>
+#include <AMF/components/VideoEncoderVCE.h>
 
     /**
      * @brief Enumerates supported quality AV1 options.
@@ -264,11 +212,9 @@ namespace config {
      */
     template<class T>
     ::std::optional<int> quality_from_view(const ::std::string_view &quality_type, const ::std::optional<int>(&original)) {
-#ifndef DOXYGEN
-  #define _CONVERT_(x) \
+#define _CONVERT_(x) \
     if (quality_type == #x##sv) \
     return (int) T::x
-#endif
       _CONVERT_(balanced);
       _CONVERT_(quality);
       _CONVERT_(speed);
@@ -285,11 +231,9 @@ namespace config {
      */
     template<class T>
     ::std::optional<int> rc_from_view(const ::std::string_view &rc, const ::std::optional<int>(&original)) {
-#ifndef DOXYGEN
-  #define _CONVERT_(x) \
+#define _CONVERT_(x) \
     if (rc == #x##sv) \
     return (int) T::x
-#endif
       _CONVERT_(cbr);
       _CONVERT_(cqp);
       _CONVERT_(vbr_latency);
@@ -307,11 +251,9 @@ namespace config {
      */
     template<class T>
     ::std::optional<int> usage_from_view(const ::std::string_view &usage, const ::std::optional<int>(&original)) {
-#ifndef DOXYGEN
-  #define _CONVERT_(x) \
+#define _CONVERT_(x) \
     if (usage == #x##sv) \
     return (int) T::x
-#endif
       _CONVERT_(lowlatency);
       _CONVERT_(lowlatency_high_quality);
       _CONVERT_(transcoding);
@@ -372,11 +314,9 @@ namespace config {
      * @return Parsed enum value, or the setting-specific default when the text is unknown.
      */
     std::optional<int> preset_from_view(const std::string_view &preset) {
-#ifndef DOXYGEN
-  #define _CONVERT_(x) \
+#define _CONVERT_(x) \
     if (preset == #x##sv) \
     return x
-#endif
       _CONVERT_(veryslow);
       _CONVERT_(slower);
       _CONVERT_(slow);
@@ -410,14 +350,12 @@ namespace config {
   }  // namespace qsv
 
   namespace vaapi {
-#if !(defined(linux) || defined(__FreeBSD__)) || defined(DOXYGEN)
     constexpr int VA_RC_CBR = 0x00000002;  ///< CBR rate control
     constexpr int VA_RC_VBR = 0x00000004;  ///< VBR rate control
     constexpr int VA_RC_CQP = 0x00000010;  ///< CQP rate control
     constexpr int VA_RC_ICQ = 0x00000040;  ///< ICQ rate control
     constexpr int VA_RC_QVBR = 0x00000400;  ///< QVBR rate control
     constexpr int VA_RC_AVBR = 0x00000800;  ///< AVBR rate control
-#endif
     /**
      * @brief Enumerates supported VA-API quality options.
      */
@@ -450,11 +388,9 @@ namespace config {
      */
     template<class T>
     ::std::optional<int> quality_from_view(const ::std::string_view &quality_type, const ::std::optional<int>(&original)) {
-#ifndef DOXYGEN
-  #define _CONVERT_(x) \
+#define _CONVERT_(x) \
     if (quality_type == #x##sv) \
     return (int) T::x
-#endif
       _CONVERT_(balanced);
       _CONVERT_(quality);
       _CONVERT_(speed);
@@ -473,11 +409,9 @@ namespace config {
      */
     template<class T>
     ::std::optional<int> rc_from_view(const ::std::string_view &rc, const ::std::optional<int>(&original)) {
-#ifndef DOXYGEN
-  #define _CONVERT_(x) \
+#define _CONVERT_(x) \
     if (rc == #x##sv) \
     return (int) T::x
-#endif
       _CONVERT_(avbr);
       _CONVERT_(cbr);
       _CONVERT_(cqp);
@@ -575,11 +509,9 @@ namespace config {
      * @return Parsed enum value, or the setting-specific default when the text is unknown.
      */
     int svtav1_preset_from_view(const std::string_view &preset) {
-#ifndef DOXYGEN
-  #define _CONVERT_(x, y) \
+#define _CONVERT_(x, y) \
     if (preset == #x##sv) \
     return y
-#endif
       _CONVERT_(veryslow, 1);
       _CONVERT_(slower, 2);
       _CONVERT_(slow, 4);
@@ -602,11 +534,9 @@ namespace config {
      * @return Parsed enum value, or the setting-specific default when the text is unknown.
      */
     video_t::dd_t::config_option_e config_option_from_view(const std::string_view value) {
-#ifndef DOXYGEN
-  #define _CONVERT_(x) \
+#define _CONVERT_(x) \
     if (value == #x##sv) \
     return video_t::dd_t::config_option_e::x
-#endif
       _CONVERT_(disabled);
       _CONVERT_(verify_only);
       _CONVERT_(ensure_active);
@@ -623,12 +553,10 @@ namespace config {
      * @return Parsed enum value, or the setting-specific default when the text is unknown.
      */
     video_t::dd_t::resolution_option_e resolution_option_from_view(const std::string_view value) {
-#ifndef DOXYGEN
-  #define _CONVERT_2_ARG_(str, val) \
+#define _CONVERT_2_ARG_(str, val) \
     if (value == #str##sv) \
     return video_t::dd_t::resolution_option_e::val
-  #define _CONVERT_(x) _CONVERT_2_ARG_(x, x)
-#endif
+#define _CONVERT_(x) _CONVERT_2_ARG_(x, x)
       _CONVERT_(disabled);
       _CONVERT_2_ARG_(auto, automatic);
       _CONVERT_(manual);
@@ -644,12 +572,10 @@ namespace config {
      * @return Parsed enum value, or the setting-specific default when the text is unknown.
      */
     video_t::dd_t::refresh_rate_option_e refresh_rate_option_from_view(const std::string_view value) {
-#ifndef DOXYGEN
-  #define _CONVERT_2_ARG_(str, val) \
+#define _CONVERT_2_ARG_(str, val) \
     if (value == #str##sv) \
     return video_t::dd_t::refresh_rate_option_e::val
-  #define _CONVERT_(x) _CONVERT_2_ARG_(x, x)
-#endif
+#define _CONVERT_(x) _CONVERT_2_ARG_(x, x)
       _CONVERT_(disabled);
       _CONVERT_2_ARG_(auto, automatic);
       _CONVERT_(manual);
@@ -665,12 +591,10 @@ namespace config {
      * @return Parsed enum value, or the setting-specific default when the text is unknown.
      */
     video_t::dd_t::hdr_option_e hdr_option_from_view(const std::string_view value) {
-#ifndef DOXYGEN
-  #define _CONVERT_2_ARG_(str, val) \
+#define _CONVERT_2_ARG_(str, val) \
     if (value == #str##sv) \
     return video_t::dd_t::hdr_option_e::val
-  #define _CONVERT_(x) _CONVERT_2_ARG_(x, x)
-#endif
+#define _CONVERT_(x) _CONVERT_2_ARG_(x, x)
       _CONVERT_(disabled);
       _CONVERT_2_ARG_(auto, automatic);
 #undef _CONVERT_
@@ -792,11 +716,9 @@ namespace config {
    * @return Parsed enum value, or the setting-specific default when the text is unknown.
    */
   video_t::virtual_display_mode_e virtual_display_mode_from_view(const ::std::string_view value) {
-#ifndef DOXYGEN
-  #define _CONVERT_(x) \
+#define _CONVERT_(x) \
     if (value == #x##sv) \
     return video_t::virtual_display_mode_e::x
-#endif
     _CONVERT_(disabled);
     _CONVERT_(per_client);
     _CONVERT_(shared);
@@ -811,11 +733,9 @@ namespace config {
    * @return Parsed enum value, or the setting-specific default when the text is unknown.
    */
   video_t::virtual_display_layout_e virtual_display_layout_from_view(const ::std::string_view value) {
-#ifndef DOXYGEN
-  #define _CONVERT_LAYOUT_(x) \
+#define _CONVERT_LAYOUT_(x) \
     if (value == #x##sv) \
     return video_t::virtual_display_layout_e::x
-#endif
     _CONVERT_LAYOUT_(exclusive);
     _CONVERT_LAYOUT_(extended);
     _CONVERT_LAYOUT_(extended_primary);
@@ -1859,7 +1779,6 @@ namespace config {
     bool_f(vars, "nvenc_opengl_vulkan_on_dxgi", video.nv_opengl_vulkan_on_dxgi);
     bool_f(vars, "nvenc_latency_over_power", video.nv_sunshine_high_power_mode);
 
-#if !defined(__ANDROID__) && !defined(__APPLE__)
     video.nv_legacy.preset = video.nv.quality_preset + 11;
     video.nv_legacy.multipass = video.nv.two_pass == nvenc::nvenc_two_pass::quarter_resolution ? NV_ENC_TWO_PASS_QUARTER_RESOLUTION :
                                 video.nv.two_pass == nvenc::nvenc_two_pass::full_resolution    ? NV_ENC_TWO_PASS_FULL_RESOLUTION :
@@ -1867,7 +1786,6 @@ namespace config {
     video.nv_legacy.h264_coder = video.nv.h264_cavlc ? NV_ENC_H264_ENTROPY_CODING_MODE_CAVLC : NV_ENC_H264_ENTROPY_CODING_MODE_CABAC;
     video.nv_legacy.aq = video.nv.adaptive_quantization;
     video.nv_legacy.vbv_percentage_increase = video.nv.vbv_percentage_increase;
-#endif
 
     int_f(vars, "qsv_preset", video.qsv.qsv_preset, qsv::preset_from_view);
     int_f(vars, "qsv_coder", video.qsv.qsv_cavlc, qsv::coder_from_view);
@@ -2171,10 +2089,8 @@ namespace config {
    */
   int parse(int argc, char *argv[]) {
     std::unordered_map<std::string, std::string> cmd_vars;
-#ifdef _WIN32
     bool shortcut_launch = false;
     bool service_admin_launch = false;
-#endif
 
     for (auto x = 1; x < argc; ++x) {
       auto line = argv[x];
@@ -2183,13 +2099,11 @@ namespace config {
         logging::print_help(*argv);
         return 1;
       }
-#ifdef _WIN32
       else if (line == "--shortcut"sv) {
         shortcut_launch = true;
       } else if (line == "--shortcut-admin"sv) {
         service_admin_launch = true;
       }
-#endif
       else if (*line == '-') {
         if (*(line + 1) == '-') {
           sunshine.cmd.name = line + 2;
@@ -2270,7 +2184,6 @@ namespace config {
       BOOST_LOG(fatal) << "Failed to apply config: "sv << err.what();
     }
 
-#ifdef _WIN32
     // UCRT64 raises an access denied exception if launching from the shortcut
     // as non-admin and the config folder is not yet present; we can defer
     // so that service instance will do the work instead.
@@ -2278,13 +2191,9 @@ namespace config {
     if (!config_loaded && !shortcut_launch) {
       BOOST_LOG(fatal) << "To relaunch Caracal successfully, use the shortcut in the Start Menu. Do not run Caracal.exe manually."sv;
       std::this_thread::sleep_for(10s);
-#else
-    if (!config_loaded) {
-#endif
       return -1;
     }
 
-#ifdef _WIN32
     // Wait until the config is loaded before handling these launches.
     // Exception: UCRT64 shortcut_launch instances may have no config loaded due to
     // insufficient permissions to create the folder.
@@ -2369,7 +2278,6 @@ namespace config {
       // Always return 1 to ensure the host doesn't start normally
       return 1;
     }
-#endif
 
     return 0;
   }

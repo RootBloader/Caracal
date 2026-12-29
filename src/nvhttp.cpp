@@ -31,11 +31,7 @@
 #include <variant>
 #include <vector>
 
-#ifdef _WIN32
-  #include <io.h>
-#else
-  #include <unistd.h>
-#endif
+#include <io.h>
 
 // lib includes
 #include <boost/asio/ssl/context.hpp>
@@ -71,11 +67,9 @@
 #include "uuid.h"
 #include "video.h"
 
-#ifdef _WIN32
-  #include "platform/windows/display_helper_request_helpers.h"
-  #include "platform/windows/misc.h"
-  #include "platform/windows/virtual_display.h"
-#endif
+#include "platform/windows/display_helper_request_helpers.h"
+#include "platform/windows/misc.h"
+#include "platform/windows/virtual_display.h"
 
 using namespace std::literals;
 
@@ -1028,7 +1022,6 @@ namespace nvhttp {
     );
   }
 
-#ifdef _WIN32
   /**
    * @brief Whether there is a session the display helper could actually run in.
    *
@@ -1422,7 +1415,6 @@ namespace nvhttp {
     }
 
   }
-#endif
 
   void remove_session(const pair_session_t &sess) {
     map_id_sess.erase(sess.client.uniqueID);
@@ -2363,11 +2355,7 @@ namespace nvhttp {
    * @return `true` when the host was started from a console someone can type into.
    */
   bool stdin_is_tty() {
-#ifdef _WIN32
     return _isatty(_fileno(stdin)) != 0;
-#else
-    return isatty(STDIN_FILENO) != 0;
-#endif
   }
 
   /**
@@ -2589,13 +2577,11 @@ namespace nvhttp {
       }
 
       if (revert_display_configuration) {
-#ifdef _WIN32
         // Symmetry with configure_display_via_helper: whatever applied the
         // configuration has to be what reverts it. Reverting through
         // libdisplaydevice a configuration the helper made leaves the virtual
         // display behind, which is how orphaned SDD monitors accumulate.
         display_helper_integration::revert();
-#endif
       }
     });
 
@@ -2655,7 +2641,6 @@ namespace nvhttp {
       // We want to prepare display only if there are no active sessions at
       // the moment. This should be done before probing encoders as it could
       // change the active displays.
-#ifdef _WIN32
       // Resolve the session's virtual display first: it is the display the
       // helper then arranges, and on a repeat launch from the same client it
       // already exists and nothing moves.
@@ -2665,9 +2650,7 @@ namespace nvhttp {
       // is the only path that can create a virtual display rather than merely
       // rearrange the ones already present.
       configure_display_via_helper(*launch_session);
-#endif
 
-#ifdef _WIN32
       // A session that owns a virtual display already has a probe target, and
       // substituting a generic 1080p temporary display for it would tear that
       // display down and capture the temporary one at the wrong resolution.
@@ -2677,7 +2660,6 @@ namespace nvhttp {
       if (!launch_session->virtual_display) {
         ensure_result = VDISPLAY::ensure_display();
       }
-#endif
 
       // Probe encoders again before streaming to ensure our chosen
       // encoder matches the active GPU (which could have changed
@@ -2685,12 +2667,10 @@ namespace nvhttp {
       // or any number of other factors).
       const bool encoder_probe_failed = video::probe_encoders();
 
-#ifdef _WIN32
       // Teardown stays disabled: whatever ensure_display() made has to outlive
       // this call for the stream to capture it. This only settles the retry
       // bookkeeping.
       VDISPLAY::cleanup_ensure_display(ensure_result, !encoder_probe_failed, false);
-#endif
 
       if (encoder_probe_failed) {
         tree.put("root.<xmlattr>.status_code", 503);
@@ -2782,11 +2762,9 @@ namespace nvhttp {
       }
 
       if (revert_display_configuration) {
-#ifdef _WIN32
         // The same reason launch reverts through the helper: it is what
         // applied the configuration.
         display_helper_integration::revert();
-#endif
       }
     });
 
@@ -2837,7 +2815,6 @@ namespace nvhttp {
       // We want to prepare display only if there are no active sessions at
       // the moment. This should be done before probing encoders as it could
       // change the active displays.
-#ifdef _WIN32
       // Resolve the session's virtual display first: it is the display the
       // helper then arranges, and on a repeat launch from the same client it
       // already exists and nothing moves.
@@ -2847,14 +2824,11 @@ namespace nvhttp {
       // is the only path that can create a virtual display rather than merely
       // rearrange the ones already present.
       configure_display_via_helper(*launch_session);
-#endif
 
-#ifdef _WIN32
       VDISPLAY::ensure_display_result ensure_result {};
       if (!launch_session->virtual_display) {
         ensure_result = VDISPLAY::ensure_display();
       }
-#endif
 
       // Probe encoders again before streaming to ensure our chosen
       // encoder matches the active GPU (which could have changed
@@ -2862,9 +2836,7 @@ namespace nvhttp {
       // or any number of other factors).
       const bool encoder_probe_failed = video::probe_encoders();
 
-#ifdef _WIN32
       VDISPLAY::cleanup_ensure_display(ensure_result, !encoder_probe_failed, false);
-#endif
 
       if (encoder_probe_failed) {
         tree.put("root.resume", 0);
@@ -2947,9 +2919,7 @@ namespace nvhttp {
     stream_commands::stop();
 
     // The display configuration is independent of the stream commands.
-#ifdef _WIN32
     display_helper_integration::revert();
-#endif
   }
 
   /**
@@ -3541,7 +3511,6 @@ namespace nvhttp {
     });
   }
 
-#ifdef _WIN32
   /**
    * @brief Answer the display profile that Serval 1.10.9 and earlier send.
    *
@@ -3580,8 +3549,6 @@ namespace nvhttp {
                        << ": a different client owns the running stream (403)"sv;
     send_json(response, SimpleWeb::StatusCode::client_error_forbidden, nlohmann::json {{"error", "not_stream_owner"}});
   }
-
-#endif
 
   /**
    * @brief Wrap a Crate route with stream-owner authorization.
@@ -4066,11 +4033,9 @@ namespace nvhttp {
     https_server.resource["^/clipboard/events$"]["GET"] = require_stream_owner(https_server, [](auto response, auto request) {
       clipboard_events(response, request);
     });
-#ifdef _WIN32
     https_server.resource["^/color-profile/apply$"]["POST"] = require_paired_client(https_server, [](auto response, auto request, const auto &) {
       color_profile_apply(response, request);
     });
-#endif
     https_server.watch_routes();
 
     https_server.config.reuse_address = true;

@@ -24,13 +24,8 @@
 #include "rtsp.h"
 
 // platform-specific includes
-#ifdef _WIN32
-  #include <display_device/windows/win_api_layer.h>
-  #include <display_device/windows/win_display_device.h>
-#endif
-
-#ifdef __APPLE__
-#endif
+#include <display_device/windows/win_api_layer.h>
+#include <display_device/windows/win_display_device.h>
 
 namespace display_device {
   namespace {
@@ -547,7 +542,6 @@ namespace display_device {
      * for the length of the call and takes nothing with it.
      */
     EnumeratedDeviceList enumerate_devices_transient() {
-#ifdef _WIN32
       try {
         WinDisplayDevice dd {std::make_shared<WinApiLayer>()};
         return dd.enumAvailableDevices(DeviceEnumerationDetail::Minimal);
@@ -555,9 +549,6 @@ namespace display_device {
         BOOST_LOG(warning) << "Failed to enumerate display devices: " << err.what();
         return {};
       }
-#else
-      return {};
-#endif
     }
   }  // namespace
 
@@ -566,7 +557,6 @@ namespace display_device {
       return output_name;
     }
 
-#ifdef _WIN32
     // A Windows logical display name is already what callers want back.
     constexpr std::string_view win_display_prefix {"\\\\.\\DISPLAY"};
     if (output_name.size() >= win_display_prefix.size() &&
@@ -582,7 +572,6 @@ namespace display_device {
         return device.m_display_name;
       }
     }
-#endif
 
     return output_name;
   }
@@ -602,19 +591,7 @@ namespace display_device {
     config.m_device_prep = *device_prep;
 
     const auto hdr_state {parse_hdr_option(video_config, session)};
-#ifdef __APPLE__
-    if (hdr_state) {
-      BOOST_LOG(info) << "Ignoring HDR display device request on macOS because macOS HDR changes are not supported by libdisplaydevice.";
-    }
-#else
     config.m_hdr_state = hdr_state;
-#endif
-
-#ifdef __APPLE__
-    if (config.m_device_prep != SingleDisplayConfiguration::DevicePreparation::VerifyOnly) {
-      BOOST_LOG(warning) << "macOS libdisplaydevice currently supports only VerifyOnly display preparation. The requested preparation mode will fail.";
-    }
-#endif
 
     if (!parse_resolution_option(video_config, session, config)) {
       // Error already logged
