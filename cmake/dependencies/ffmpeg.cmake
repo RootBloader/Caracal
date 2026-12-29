@@ -7,8 +7,8 @@ include_guard(GLOBAL)
 if(NOT DEFINED FFMPEG_PREPARED_BINARIES)
     set(FFMPEG_PLATFORM_LIBRARIES mfplat ole32 strmiids mfuuid vpl)
 
-    # Keep this release and its checksums in sync with third-party/build-deps.
-    # The source archive has no Git tags to resolve at configure time.
+    # A LizardByte/build-deps release, pinned by tag and checksum. Its license
+    # is in third-party/licenses/build-deps.txt.
     set(FFMPEG_RELEASE_TAG "v2026.713.132551")
     set(FFMPEG_ARCHIVE_NAME "${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}-ffmpeg.tar.gz")
     if(FFMPEG_ARCHIVE_NAME STREQUAL "Windows-AMD64-ffmpeg.tar.gz")

@@ -3,17 +3,19 @@ install(TARGETS sunshine RUNTIME DESTINATION "." COMPONENT application)
 install(FILES "${CMAKE_SOURCE_DIR}/LICENSE" "${CMAKE_SOURCE_DIR}/NOTICE" DESTINATION "." COMPONENT application)
 
 install(FILES "${CMAKE_SOURCE_DIR}/THIRD-PARTY-NOTICES.txt" DESTINATION "licenses" COMPONENT application)
+# build-deps is not a submodule. The build only downloads its prebuilt FFmpeg
+# (ffmpeg.cmake), so its license is kept in third-party/licenses/.
 foreach(library IN ITEMS
         build-deps
         libdisplaydevice
         libvirtualdisplay
-        lizardbyte-common
         moonlight-common-c
         nvapi
         Simple-Web-Server
         tray
         ViGEmClient)
     file(GLOB library_license
+            "${CMAKE_SOURCE_DIR}/third-party/licenses/${library}.txt"
             "${CMAKE_SOURCE_DIR}/third-party/${library}/LICENSE"
             "${CMAKE_SOURCE_DIR}/third-party/${library}/LICENSE.txt"
             "${CMAKE_SOURCE_DIR}/third-party/${library}/License.txt")

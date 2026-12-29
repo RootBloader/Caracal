@@ -40,12 +40,20 @@ endif()
 # caracal_tests target and runs them. Upstream's BUILD_TESTS suite stays off.
 # Each follows the tools/ pattern: compile the handful of sources under test plus
 # logging, link the libraries the main build already resolved.
-set(CARACAL_GTEST_SOURCE_DIR "${CMAKE_SOURCE_DIR}/third-party/lizardbyte-common/third-party/googletest")
+#
+# googletest 1.17.0, pinned to its commit and the archive's SHA-256. The first
+# configure downloads it into build/_deps.
+include(FetchContent)
+FetchContent_Declare(googletest
+        URL "https://github.com/google/googletest/archive/52eb8108c5bdec04579160ae17225d66034bd723.tar.gz"
+        URL_HASH SHA256=745c55415660044610f7fcd3af7a6420d5de16a7dbb9ebfe2e131275676232be)
 set(INSTALL_GTEST OFF)
 set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)  # cmake-lint: disable=C0103
-if(NOT TARGET gtest)
-    add_subdirectory("${CARACAL_GTEST_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/caracal_googletest" EXCLUDE_FROM_ALL)
-endif()
+FetchContent_MakeAvailable(googletest)
+# Only test.sh builds these. FetchContent_Declare takes EXCLUDE_FROM_ALL from
+# CMake 3.28, so set it on the targets.
+set_target_properties(gtest gtest_main gmock gmock_main PROPERTIES EXCLUDE_FROM_ALL TRUE)
+set(CARACAL_GTEST_SOURCE_DIR "${googletest_SOURCE_DIR}")
 
 add_executable(caracal_test_jumpstart EXCLUDE_FROM_ALL
         "${CMAKE_SOURCE_DIR}/tests/unit/test_jumpstart.cpp"

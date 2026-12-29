@@ -68,7 +68,7 @@ git -C third-party/moonlight-common-c submodule update --init
 ./build.sh --installer
 ```
 
-moonlight-common-c is the only submodule whose own submodules, ENet and nanors, are part of the build, so leave out `--recursive`. The installer goes to `build/cpack_artifacts`. Leave out `--installer` to build only the host and settings window, and add `--debug` for a debug build. The first build downloads FFmpeg and the ViGEmBus installer from GitHub. Build numbers start at 3447 and increase with each commit. Use a full clone or the release’s `-src.tar.gz` archive, which includes the build number in `CARACAL_BUILD`.
+moonlight-common-c is the only submodule whose own submodules, ENet and nanors, are part of the build, so leave out `--recursive`. The installer goes to `build/cpack_artifacts`. Leave out `--installer` to build only the host and settings window, and add `--debug` for a debug build. The first build downloads FFmpeg, googletest and the ViGEmBus installer from GitHub. Build numbers start at 3447 and increase with each commit. Use a full clone or the release’s `-src.tar.gz` archive, which includes the build number in `CARACAL_BUILD`.
 
 After a build, `./test.sh` builds and runs the tests.
 

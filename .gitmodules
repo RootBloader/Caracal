@@ -1,19 +1,7 @@
-[submodule "third-party/build-deps"]
-	path = third-party/build-deps
-	url = https://github.com/LizardByte/build-deps.git
-	branch = master
-[submodule "third-party/doxyconfig"]
-	path = third-party/doxyconfig
-	url = https://github.com/LizardByte/doxyconfig.git
-	branch = master
 [submodule "third-party/libdisplaydevice"]
 	path = third-party/libdisplaydevice
 	url = https://github.com/Nonary/libdisplaydevice.git
 	branch = display_rework_v2
-[submodule "third-party/lizardbyte-common"]
-	path = third-party/lizardbyte-common
-	url = https://github.com/LizardByte/lizardbyte-common.git
-	branch = master
 [submodule "third-party/moonlight-common-c"]
 	path = third-party/moonlight-common-c
 	url = https://github.com/RootBloader/moonlight-common-c.git
