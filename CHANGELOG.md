@@ -5,7 +5,10 @@ itself are in its own history.
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-28
+
 - The install folder has 11 entries instead of 265 & is 16 MB smaller. The settings window's .NET runtime moved into `app\`. The 13 folders of translated .NET messages & the unused batch files in `scripts\` are gone. Installing over an older version removes its copies of those files, whichever folder it's in.
+- The source archive leaves out the FFmpeg, x264, x265, SVT-AV1, AMF & Vulkan sources that the build-deps submodule pulled in. The build never compiled them: it downloads FFmpeg prebuilt, pinned by SHA-256. The 2.4.9 archive was 475 MB.
 
 ## [2.4.9] - 2026-12-24
 
