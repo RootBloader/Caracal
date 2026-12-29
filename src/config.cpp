@@ -39,9 +39,6 @@
 
 #include "src/platform/windows/caracal_ui_ipc.h"
 
-// For NVENC legacy constants
-#include <ffnvcodec/nvEncodeAPI.h>
-
 namespace fs = std::filesystem;
 using namespace std::literals;
 
@@ -349,158 +346,6 @@ namespace config {
 
   }  // namespace qsv
 
-  namespace vaapi {
-    constexpr int VA_RC_CBR = 0x00000002;  ///< CBR rate control
-    constexpr int VA_RC_VBR = 0x00000004;  ///< VBR rate control
-    constexpr int VA_RC_CQP = 0x00000010;  ///< CQP rate control
-    constexpr int VA_RC_ICQ = 0x00000040;  ///< ICQ rate control
-    constexpr int VA_RC_QVBR = 0x00000400;  ///< QVBR rate control
-    constexpr int VA_RC_AVBR = 0x00000800;  ///< AVBR rate control
-    /**
-     * @brief Enumerates supported VA-API quality options.
-     */
-    enum class quality_e : int {
-      _auto = 0,  ///< Auto quality level
-      speed = 1,  ///< Speed level
-      balanced = 2,  ///< Balanced level
-      quality = 3  ///< Quality level
-    };
-
-    /**
-     * @brief Enumerates supported VA-API rc options.
-     */
-    enum class rc_e : int {
-      _auto = 0,  ///< Auto rate control
-      avbr = VA_RC_AVBR,  ///< AVBR - average variable bitrate
-      cbr = VA_RC_CBR,  ///< CBR - constant bitrate
-      cqp = VA_RC_CQP,  ///< CQP - constant QP
-      icq = VA_RC_ICQ,  ///< ICQ - intelligent QP
-      qvbr = VA_RC_QVBR,  ///< QVBR - quality-defined variable bitrate
-      vbr = VA_RC_VBR  ///< VBR - variable bitrate
-    };
-
-    /**
-     * @brief Parse a VA-API quality preset while preserving the current value on invalid input.
-     *
-     * @param quality_type Configuration text naming the VA-API quality preset.
-     * @param original Original text value used when reporting a parsing failure.
-     * @return Parsed enum value, or the setting-specific default when the text is unknown.
-     */
-    template<class T>
-    ::std::optional<int> quality_from_view(const ::std::string_view &quality_type, const ::std::optional<int>(&original)) {
-#define _CONVERT_(x) \
-    if (quality_type == #x##sv) \
-    return (int) T::x
-      _CONVERT_(balanced);
-      _CONVERT_(quality);
-      _CONVERT_(speed);
-#ifdef _CONVERT_
-  #undef _CONVERT_
-#endif
-      return original;
-    }
-
-    /**
-     * @brief Parse a VA-API rate-control mode while preserving the current value on invalid input.
-     *
-     * @param rc Rate-control mode selected in the configuration.
-     * @param original Original text value used when reporting a parsing failure.
-     * @return Parsed enum value, or the setting-specific default when the text is unknown.
-     */
-    template<class T>
-    ::std::optional<int> rc_from_view(const ::std::string_view &rc, const ::std::optional<int>(&original)) {
-#define _CONVERT_(x) \
-    if (rc == #x##sv) \
-    return (int) T::x
-      _CONVERT_(avbr);
-      _CONVERT_(cbr);
-      _CONVERT_(cqp);
-      _CONVERT_(icq);
-      _CONVERT_(qvbr);
-      _CONVERT_(vbr);
-#ifdef _CONVERT_
-  #undef _CONVERT_
-#endif
-      return original;
-    }
-
-  }  // namespace vaapi
-
-  namespace vt {
-
-    /**
-     * @brief Enumerates supported coder options.
-     */
-    enum coder_e : int {
-      _auto = 0,  ///< Auto
-      cabac,  ///< CABAC
-      cavlc  ///< CAVLC
-    };
-
-    /**
-     * @brief Parse an entropy-coder mode from configuration text.
-     *
-     * @param coder Entropy-coder mode selected in the configuration.
-     * @return Parsed enum value, or the setting-specific default when the text is unknown.
-     */
-    int coder_from_view(const std::string_view &coder) {
-      if (coder == "auto"sv) {
-        return _auto;
-      }
-      if (coder == "cabac"sv || coder == "ac"sv) {
-        return cabac;
-      }
-      if (coder == "cavlc"sv || coder == "vlc"sv) {
-        return cavlc;
-      }
-
-      return -1;
-    }
-
-    /**
-     * @brief Parse whether VideoToolbox software encoding is allowed.
-     *
-     * @param software Whether the software encoder path is being configured.
-     * @return Parsed enum value, or the setting-specific default when the text is unknown.
-     */
-    int allow_software_from_view(const std::string_view &software) {
-      if (software == "allowed"sv || software == "forced") {
-        return 1;
-      }
-
-      return 0;
-    }
-
-    /**
-     * @brief Parse whether VideoToolbox software encoding is forced.
-     *
-     * @param software Whether the software encoder path is being configured.
-     * @return Parsed enum value, or the setting-specific default when the text is unknown.
-     */
-    int force_software_from_view(const std::string_view &software) {
-      if (software == "forced") {
-        return 1;
-      }
-
-      return 0;
-    }
-
-    /**
-     * @brief Parse the VideoToolbox realtime encoder flag.
-     *
-     * @param rt Real-time encoder usage selector.
-     * @return Parsed enum value, or the setting-specific default when the text is unknown.
-     */
-    int rt_from_view(const std::string_view &rt) {
-      if (rt == "disabled" || rt == "off" || rt == "0") {
-        return 0;
-      }
-
-      return 1;
-    }
-
-  }  // namespace vt
-
   namespace sw {
     /**
      * @brief Parse an SVT-AV1 speed preset from configuration text.
@@ -765,7 +610,6 @@ namespace config {
     true,  // nv_realtime_hags
     true,  // nv_opengl_vulkan_on_dxgi
     true,  // nv_sunshine_high_power_mode
-    {},  // nv_legacy
 
     {
       qsv::medium,  // preset
@@ -788,26 +632,6 @@ namespace config {
       1,  // vbaq
       (int) amd::coder_e::_auto,  // coder
     },  // amd
-
-    {
-      0,
-      0,
-      1,
-      -1,
-    },  // vt
-
-    {
-      0,  // blbrc
-      std::to_underlying(vaapi::quality_e::_auto),  // quality
-      std::to_underlying(vaapi::rc_e::_auto),  // rate control
-      {},  // rate control string
-      false,  // strict_rc_buffer
-    },  // vaapi
-
-    {
-      2,  // vk.tune (default: ll - low latency)
-      2,  // vk.rc_mode (default: cbr)
-    },
 
     {},  // capture
     {},  // encoder
@@ -1779,14 +1603,6 @@ namespace config {
     bool_f(vars, "nvenc_opengl_vulkan_on_dxgi", video.nv_opengl_vulkan_on_dxgi);
     bool_f(vars, "nvenc_latency_over_power", video.nv_sunshine_high_power_mode);
 
-    video.nv_legacy.preset = video.nv.quality_preset + 11;
-    video.nv_legacy.multipass = video.nv.two_pass == nvenc::nvenc_two_pass::quarter_resolution ? NV_ENC_TWO_PASS_QUARTER_RESOLUTION :
-                                video.nv.two_pass == nvenc::nvenc_two_pass::full_resolution    ? NV_ENC_TWO_PASS_FULL_RESOLUTION :
-                                                                                                 NV_ENC_MULTI_PASS_DISABLED;
-    video.nv_legacy.h264_coder = video.nv.h264_cavlc ? NV_ENC_H264_ENTROPY_CODING_MODE_CAVLC : NV_ENC_H264_ENTROPY_CODING_MODE_CABAC;
-    video.nv_legacy.aq = video.nv.adaptive_quantization;
-    video.nv_legacy.vbv_percentage_increase = video.nv.vbv_percentage_increase;
-
     int_f(vars, "qsv_preset", video.qsv.qsv_preset, qsv::preset_from_view);
     int_f(vars, "qsv_coder", video.qsv.qsv_cavlc, qsv::coder_from_view);
     bool_f(vars, "qsv_slow_hevc", video.qsv.qsv_slow_hevc);
@@ -1820,11 +1636,10 @@ namespace config {
     bool_f(vars, "amd_vbaq", (bool &) video.amd.amd_vbaq);
     bool_f(vars, "amd_enforce_hrd", (bool &) video.amd.amd_enforce_hrd);
 
-    // vt_*, vaapi_* and vk_* are no longer read out of the config file. The
-    // encoders behind them are built under __APPLE__ and the linux block in
-    // video.cpp, so on Windows nothing ever consumed the parsed values. The
-    // video_t members stay for those platform blocks, which now run on their
-    // compiled-in defaults; config_schema.cpp stops serving the keys to match.
+    // Nothing reads vt_*, vaapi_* or vk_*: Caracal has no VideoToolbox, VA-API
+    // or Vulkan encoder. A config that still holds them gets one
+    // "Unrecognized configurable option" line per key at the end of
+    // apply_config, and test_config.cpp checks that parse() carries on.
 
     string_f(vars, "capture", video.capture);
     string_f(vars, "encoder", video.encoder);

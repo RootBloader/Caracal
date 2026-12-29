@@ -114,16 +114,6 @@ namespace system_tray {
     .allIconPaths = {TRAY_ICON, TRAY_ICON_LOCKED, TRAY_ICON_PLAYING, TRAY_ICON_PAUSING},
   };
 
-  /**
-   * @brief Get resource path.
-   *
-   * @param relativePath Relative path.
-   * @return Absolute path to the resource file for the current platform bundle layout.
-   */
-  const char *GetResourcePath(const char *relativePath) {
-    return relativePath;
-  }
-
   int init_tray() {
     // If we're running as SYSTEM, Explorer.exe will not have permission to open our thread handle
     // to monitor for thread termination. If Explorer fails to open our thread, our tray icon

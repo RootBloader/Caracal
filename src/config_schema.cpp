@@ -191,11 +191,9 @@ namespace config_schema {
       {.name = "amd_vbaq", .type = "bool", .group = "encoder_amd", .effect = next_stream, .default_value = true},
       {.name = "amd_enforce_hrd", .type = "bool", .group = "encoder_amd", .effect = next_stream, .default_value = false},
 
-      // VideoToolbox, VA-API and Vulkan are deliberately absent. video.cpp builds
-      // encoder_t videotoolbox under __APPLE__ and encoder_t vaapi and encoder_t
-      // vulkan under the linux block, so on the only platform Caracal ships for
-      // there is no encoder behind those keys. Serving them offered a client ten
-      // controls that could never change a stream.
+      // VideoToolbox, VA-API and Vulkan are deliberately absent. Caracal has no
+      // encoder for them, so serving their keys offered a client ten controls
+      // that could never change a stream.
 
       // capture/output
       // No .default_value, the same shape as encoder below: an absent default is

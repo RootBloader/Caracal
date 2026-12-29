@@ -297,11 +297,7 @@ namespace platf {
    */
   enum class mem_type_e {
     system,  ///< System memory
-    vaapi,  ///< VAAPI
     dxgi,  ///< DXGI
-    cuda,  ///< CUDA
-    videotoolbox,  ///< VideoToolbox
-    vulkan,  ///< Vulkan
     unknown  ///< Unknown
   };
 
@@ -952,7 +948,6 @@ namespace platf {
 
   /**
    * @brief Name the current thread for use with development tools.
-   * @note On Linux this will be truncated after 15 characters.
    *
    * @param name Human-readable name to assign.
    */
@@ -1087,26 +1082,6 @@ namespace platf {
    * @return Cleanup handle that restores or releases QoS state when destroyed.
    */
   std::unique_ptr<deinit_t> enable_socket_qos(uintptr_t native_socket, boost::asio::ip::address &address, uint16_t port, qos_data_type_e data_type, bool dscp_tagging);
-
-  /**
-   * @brief Open a url in the default web browser.
-   * @param url The url to open.
-   */
-  void open_url(const std::string &url);
-
-  /**
-   * @brief Attempt to gracefully terminate a process group.
-   * @param native_handle The native handle of the process group.
-   * @return `true` if termination was successfully requested.
-   */
-  bool request_process_group_exit(std::uintptr_t native_handle);
-
-  /**
-   * @brief Check if a process group still has running children.
-   * @param native_handle The native handle of the process group.
-   * @return `true` if processes are still running.
-   */
-  bool process_group_running(std::uintptr_t native_handle);
 
   /**
    * @brief Create the platform input backend for a stream.
@@ -1291,15 +1266,6 @@ namespace platf {
   std::string get_host_name();
 
   /**
-   * @brief Resolves the render device path to use for hardware encoding.
-   * @details If `config::video.adapter_name` is set, returns that.
-   *          Otherwise, auto-detects the GPU with a connected display via `find_render_node_with_display()`.
-   *          Falls back to `/dev/dri/renderD128` if detection fails.
-   * @return Resolved render device path (may be empty on non-Linux platforms).
-   */
-  std::string resolve_render_device();
-
-  /**
    * @brief Gets the supported gamepads for this platform backend.
    * @details This may be called prior to `platf::input()`!
    * @param input Pointer to the platform's `input_t` or `nullptr`.
@@ -1331,18 +1297,5 @@ namespace platf {
    * @return A unique pointer to timer
    */
   std::unique_ptr<high_precision_timer> create_high_precision_timer();
-
-  /**
-   * @brief Check is the current process is running with elevated privileges (e.g. system admin/etc.)
-   * @param all_caps Bool that specifies whether to check all caps or only CAP_SYS_ADMIN
-   * @return True if capabilities specified to be checked are present.
-   */
-  bool has_elevated_privileges(bool all_caps);
-
-  /**
-   * @brief Drop elevated privileges (e.g. system admin/nice etc.)
-   * @param all_caps Bool that specifies whether to drop all caps or only CAP_SYS_ADMIN
-   */
-  void drop_elevated_privileges(bool all_caps);
 
 }  // namespace platf

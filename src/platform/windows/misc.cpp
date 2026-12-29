@@ -1303,24 +1303,6 @@ namespace platf {
     return create_boost_child_from_results(ret, cmd, ec, process_info);
   }
 
-  /**
-   * @brief Open a url in the default web browser.
-   * @param url The url to open.
-   */
-  void open_url(const std::string &url) {
-    boost::process::v1::environment _env = boost::this_process::environment();
-    auto working_dir = boost::filesystem::path();
-    std::error_code ec;
-
-    auto child = run_command(false, false, url, working_dir, _env, nullptr, ec, nullptr);
-    if (ec) {
-      BOOST_LOG(warning) << "Couldn't open url ["sv << url << "]: System: "sv << ec.message();
-    } else {
-      BOOST_LOG(info) << "Opened url ["sv << url << "]"sv;
-      child.detach();
-    }
-  }
-
   void adjust_thread_priority(thread_priority_e priority) {
     int win32_priority;
 
@@ -1538,93 +1520,6 @@ namespace platf {
 
     // We use an async exit call here because we can't block the HTTP thread or we'll hang shutdown.
     lifetime::exit_sunshine(0, true);
-  }
-
-  /**
-   * @brief Stores state while enumerating top-level Windows windows.
-   */
-  struct enum_wnd_context_t {
-    std::set<DWORD> process_ids;  ///< Process ids.
-    bool requested_exit;  ///< Whether a close request was observed while enumerating windows.
-  };
-
-  static BOOL CALLBACK prgrp_enum_windows(HWND hwnd, LPARAM lParam) {
-    auto enum_ctx = (enum_wnd_context_t *) lParam;
-
-    // Find the owner PID of this window
-    DWORD wnd_process_id;
-    if (!GetWindowThreadProcessId(hwnd, &wnd_process_id)) {
-      // Continue enumeration
-      return TRUE;
-    }
-
-    // Check if this window is owned by a process we want to terminate
-    if (enum_ctx->process_ids.find(wnd_process_id) != enum_ctx->process_ids.end()) {
-      // Send an async WM_CLOSE message to this window
-      if (SendNotifyMessageW(hwnd, WM_CLOSE, 0, 0)) {
-        BOOST_LOG(debug) << "Sent WM_CLOSE to PID: "sv << wnd_process_id;
-        enum_ctx->requested_exit = true;
-      } else {
-        auto error = GetLastError();
-        BOOST_LOG(warning) << "Failed to send WM_CLOSE to PID ["sv << wnd_process_id << "]: " << error;
-      }
-    }
-
-    // Continue enumeration
-    return TRUE;
-  }
-
-  bool request_process_group_exit(std::uintptr_t native_handle) {
-    auto job_handle = (HANDLE) native_handle;
-
-    // Get list of all processes in our job object
-    bool success;
-    DWORD required_length = sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST);
-    auto process_id_list = (PJOBOBJECT_BASIC_PROCESS_ID_LIST) calloc(1, required_length);
-    auto fg = util::fail_guard([&process_id_list]() {
-      free(process_id_list);
-    });
-    while (!(success = QueryInformationJobObject(job_handle, JobObjectBasicProcessIdList, process_id_list, required_length, &required_length)) &&
-           GetLastError() == ERROR_MORE_DATA) {
-      free(process_id_list);
-      process_id_list = (PJOBOBJECT_BASIC_PROCESS_ID_LIST) calloc(1, required_length);
-      if (!process_id_list) {
-        return false;
-      }
-    }
-
-    if (!success) {
-      auto err = GetLastError();
-      BOOST_LOG(warning) << "Failed to enumerate processes in group: "sv << err;
-      return false;
-    } else if (process_id_list->NumberOfProcessIdsInList == 0) {
-      // If all processes are already dead, treat it as a success
-      return true;
-    }
-
-    enum_wnd_context_t enum_ctx = {};
-    enum_ctx.requested_exit = false;
-    for (DWORD i = 0; i < process_id_list->NumberOfProcessIdsInList; i++) {
-      enum_ctx.process_ids.emplace(process_id_list->ProcessIdList[i]);
-    }
-
-    // Enumerate all windows belonging to processes in the list
-    EnumWindows(prgrp_enum_windows, (LPARAM) &enum_ctx);
-
-    // Return success if we told at least one window to close
-    return enum_ctx.requested_exit;
-  }
-
-  bool process_group_running(std::uintptr_t native_handle) {
-    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting_info;
-
-    if (!QueryInformationJobObject((HANDLE) native_handle, JobObjectBasicAccountingInformation, &accounting_info, sizeof(accounting_info), nullptr)) {
-      auto err = GetLastError();
-      BOOST_LOG(error) << "Failed to get job accounting info: "sv << err;
-      return false;
-    }
-
-    return accounting_info.ActiveProcesses != 0;
   }
 
   SOCKADDR_IN to_sockaddr(boost::asio::ip::address_v4 address, uint16_t port) {
@@ -2090,9 +1985,5 @@ namespace platf {
     version_str = std::format("{}.{}.{}.{}", major, minor, build, revision);
 
     return true;
-  }
-
-  std::string resolve_render_device() {
-    return {};
   }
 }  // namespace platf

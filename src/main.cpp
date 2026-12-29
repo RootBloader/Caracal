@@ -132,28 +132,15 @@ constexpr bool tray_is_enabled = false;
 #endif
 
 /**
- * @brief Run the main event loop until Sunshine is asked to exit.
+ * @brief Block the main thread until Caracal is asked to exit.
+ *
+ * Nothing else runs on it. The tray icon belongs to the settings window.
  *
  * @param shutdown_event Shutdown event.
  */
 void mainThreadLoop(const std::shared_ptr<safe::event_t<bool>> &shutdown_event) {
-  bool run_loop = false;
-
-  // Conditions that would require the main thread event loop
-
-  if (!run_loop) {
-    BOOST_LOG(info) << "No main thread features enabled, skipping event loop"sv;
-    // Wait for shutdown
-    shutdown_event->view();
-    return;
-  }
-
-  // Main thread event loop
-  BOOST_LOG(info) << "Starting main loop"sv;
-#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-  while (system_tray::process_tray_events() == 0);
-#endif
-  BOOST_LOG(info) << "Main loop has exited"sv;
+  BOOST_LOG(info) << "No main thread features enabled, skipping event loop"sv;
+  shutdown_event->view();
 }
 
 /**

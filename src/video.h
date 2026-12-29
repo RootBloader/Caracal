@@ -371,7 +371,7 @@ namespace video {
   // encoders
   extern encoder_t software;
 
-  extern encoder_t nvenc;  // available for windows and linux
+  extern encoder_t nvenc;
 
   extern encoder_t amdvce;
   extern encoder_t quicksync;
