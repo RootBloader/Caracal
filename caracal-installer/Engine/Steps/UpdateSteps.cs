@@ -171,8 +171,9 @@ public sealed class RestoreCaracalConfigStep : InstallStep
 /// <summary>
 /// Clears what the flat layout of Caracal 2.4.9 and earlier left in the install
 /// root. Those builds put the settings app's .NET publish beside Caracal.exe:
-/// 238 DLLs, createdump.exe, two JSON files and 13 culture folders. This build
-/// puts the publish in app\ instead.
+/// 238 DLLs, createdump.exe, two JSON files and 13 culture folders. They also
+/// installed seven batch files in scripts\, which the install steps replaced.
+/// This build puts the publish in app\ and ships no scripts.
 ///
 /// A leftover matters because the root is the application directory, which
 /// Windows searches before app\ for a DLL loaded by bare name, so an old runtime
@@ -220,6 +221,13 @@ internal static class OldLayout
     internal static readonly string[] CultureFolders =
     {
         "cs", "de", "es", "fr", "it", "ja", "ko", "pl", "pt-BR", "ru", "tr", "zh-Hans", "zh-Hant",
+    };
+
+    /// <summary>The batch files the old layout installed in scripts\.</summary>
+    internal static readonly string[] Scripts =
+    {
+        "add-firewall-rule.bat", "autostart-service.bat", "delete-firewall-rule.bat", "install-service.bat",
+        "migrate-config.bat", "uninstall-service.bat", "update-path.bat",
     };
 
     /// <summary>
@@ -298,6 +306,37 @@ internal static class OldLayout
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 failed.Add(folder);
+            }
+        }
+
+        // scripts\ goes once the known batch files are out of it. Anything else
+        // in it didn't come from the old layout, so the folder stays with that.
+        string scripts = Path.Combine(root, "scripts");
+        if (Directory.Exists(scripts))
+        {
+            foreach (string script in Scripts)
+            {
+                string path = Path.Combine(scripts, script);
+                if (File.Exists(path))
+                {
+                    DeleteFile(path);
+                }
+            }
+
+            if (Directory.EnumerateFileSystemEntries(scripts).Any())
+            {
+                kept.Add(scripts);
+            }
+            else
+            {
+                try
+                {
+                    Directory.Delete(scripts);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    failed.Add(scripts);
+                }
             }
         }
 

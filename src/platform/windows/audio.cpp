@@ -1771,7 +1771,7 @@ namespace platf::audio {
       // machine with Steam's files still sitting on disk could not get its
       // microphone: there was no device, so every install was a no-op with an
       // error code on the end. The virtual display driver needs the same two
-      // steps in the same order (caracal-setup.ps1, step 7).
+      // steps in the same order (InstallDisplayDriverStep in the installer).
       // Counted without DIGCF_PRESENT, which is the whole point. A node that
       // has been registered but has no driver bound to it yet does not report
       // as present, so a present-only check says "nothing here" about a device

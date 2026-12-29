@@ -164,6 +164,10 @@ try
     Touch(Path.Combine("config", "sunshine.conf"));
     Touch(Path.Combine("tools", "dxgi-info.exe"));
     Touch("plugin.dll");
+    foreach (string script in OldLayout.Scripts)
+    {
+        Touch(Path.Combine("scripts", script));
+    }
 
     var layoutRun = new InstallEngine(
             new InstallPlan("Old layout", new IInstallStep[] { new RemoveOldLayoutStep() }),
@@ -188,6 +192,7 @@ try
         File.Exists(Path.Combine(layoutRoot, "ja", "notes.txt"))
             && File.Exists(Path.Combine(layoutRoot, "ja", "PresentationCore.resources.dll")),
         "A culture folder holding other files must be left whole.");
+    Assert(!Directory.Exists(Path.Combine(layoutRoot, "scripts")), "scripts\\ must go with its batch files.");
     Assert(File.Exists(Path.Combine(layoutRoot, "config", "sunshine.conf")), "config\\ must stay.");
     Assert(File.Exists(Path.Combine(layoutRoot, "tools", "dxgi-info.exe")), "tools\\ must stay.");
 
@@ -198,6 +203,22 @@ try
     Assert(
         secondRun.Succeeded && secondRun.Steps.Single().Status == StepStatus.Skipped,
         "An install that already has the app\\ layout must find nothing to remove.");
+
+    // A scripts\ folder with something of its own in it keeps that file.
+    foreach (string script in OldLayout.Scripts)
+    {
+        Touch(Path.Combine("scripts", script));
+    }
+
+    Touch(Path.Combine("scripts", "do-before-stream.cmd"));
+    new InstallEngine(
+            new InstallPlan("Old scripts", new IInstallStep[] { new RemoveOldLayoutStep() }),
+            new InstallPaths(layoutRoot), silent: true)
+        .RunAsync(CancellationToken.None).GetAwaiter().GetResult();
+    Assert(
+        OldLayout.Scripts.All(script => !File.Exists(Path.Combine(layoutRoot, "scripts", script)))
+            && File.Exists(Path.Combine(layoutRoot, "scripts", "do-before-stream.cmd")),
+        "Only the old layout's batch files may be removed from scripts\\.");
 }
 finally
 {

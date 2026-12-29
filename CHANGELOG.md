@@ -5,6 +5,8 @@ itself are in its own history.
 
 ## [Unreleased]
 
+- The install folder has 11 entries instead of 265 & is 16 MB smaller. The settings window's .NET runtime moved into `app\`. The 13 folders of translated .NET messages & the unused batch files in `scripts\` are gone. Installing over an older version removes its copies of those files, whichever folder it's in.
+
 ## [2.4.9] - 2026-12-24
 
 - NVIDIA cards with two or more encoders split each HEVC or AV1 frame between them by default. On an RTX 4080 SUPER at 3440x1440 & 240 fps, the host's part of the delay fell from 4.1 to 2.7 ms. To go back, set NVIDIA Split Encoding to driver_decides.
