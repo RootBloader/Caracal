@@ -1,7 +1,5 @@
 # windows specific compile definitions
 
-add_compile_definitions(SUNSHINE_PLATFORM="windows")
-
 enable_language(RC)
 set(CMAKE_RC_COMPILER windres)
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -static")
@@ -16,7 +14,8 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64")
     list(APPEND SUNSHINE_COMPILE_OPTIONS -Wno-unused-variable)  # Boost
 endif()
 
-# see gcc bug 98723
+# see gcc bug 98723. Simple-Web-Server's server_http.hpp, which nvhttp.h and
+# httpcommon.cpp include, switches its path matching to boost::regex on this.
 add_definitions(-DUSE_BOOST_REGEX)
 
 # curl

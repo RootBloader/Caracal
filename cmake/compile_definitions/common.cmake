@@ -6,35 +6,17 @@ list(APPEND SUNSHINE_COMPILE_OPTIONS -Wall -Wno-sign-compare)
 # Werror - treat warnings as errors
 # Wno-maybe-uninitialized/Wno-uninitialized - disable warnings for maybe uninitialized variables
 # Wno-sign-compare - disable warnings for signed/unsigned comparisons
-# Wno-restrict - disable warnings for memory overlap
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     # GCC specific compile options
 
     # GCC 12 and higher will complain about maybe-uninitialized
     if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 12)
         list(APPEND SUNSHINE_COMPILE_OPTIONS -Wno-maybe-uninitialized)
-
-        # Disable the bogus warning that may prevent compilation (only for GCC 12).
-        # See https://gcc.gnu.org/bugzilla/show_bug.cgi?id=105651.
-        if(CMAKE_CXX_COMPILER_VERSION VERSION_LESS 13)
-            list(APPEND SUNSHINE_COMPILE_OPTIONS -Wno-restrict)
-        endif()
     endif()
 
     # GCC 15 will complain about uninitialized variables in some cases (Simple-Web-Server)
     if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15)
         list(APPEND SUNSHINE_COMPILE_OPTIONS -Wno-uninitialized)
-    endif()
-elseif(CMAKE_CXX_COMPILER_ID MATCHES "^(Apple)?Clang$")
-    # Clang specific compile options
-
-    # Clang doesn't actually complain about this this, so disabling for now
-    # list(APPEND SUNSHINE_COMPILE_OPTIONS -Wno-uninitialized)
-
-    # Some libc++ versions on Apple and FreeBSD guard std::jthread behind this flag.
-    if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
-        list(APPEND SUNSHINE_COMPILE_OPTIONS -fexperimental-library)
-        list(APPEND SUNSHINE_LINK_OPTIONS -fexperimental-library)
     endif()
 endif()
 if(BUILD_WERROR)

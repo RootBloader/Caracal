@@ -1,8 +1,6 @@
-cmake_minimum_required(VERSION 3.20)
-# `CMAKE_CUDA_ARCHITECTURES` requires 3.18
-# `set_source_files_properties` requires 3.18
-# `cmake_path(CONVERT ... TO_NATIVE_PATH_LIST ...)` requires 3.20
-# todo - set this conditionally
+# libdisplaydevice and libvirtualdisplay require 3.24, and so does the
+# OVERRIDE_FIND_PACKAGE option in the Boost fallback.
+cmake_minimum_required(VERSION 3.24)
 
 project(Caracal VERSION 0.0.0
         DESCRIPTION "Game streaming host for Serval"
@@ -14,10 +12,6 @@ add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-ffile-prefix-map=${CMAKE_SOURC
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-if(NOT DEFINED CMAKE_CUDA_STANDARD)
-    set(CMAKE_CUDA_STANDARD 17)
-    set(CMAKE_CUDA_STANDARD_REQUIRED ON)
-endif()
 
 set(PROJECT_LICENSE "GPL-3.0-only")
 
@@ -34,10 +28,6 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Choose the type of build." FORCE)
 endif()
 
-if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
-    set(FREEBSD ON)
-endif()
-
 # set the module path, used for includes
 set(CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
@@ -52,14 +42,6 @@ include(${CMAKE_MODULE_PATH}/prep/options.cmake)
 
 # initial prep
 include(${CMAKE_MODULE_PATH}/prep/init.cmake)
-
-# configure special package files, such as sunshine.desktop, Flatpak manifest, Portfile , etc.
-include(${CMAKE_MODULE_PATH}/prep/special_package_configuration.cmake)
-
-# Exit early if END_BUILD is ON, i.e. when only generating package manifests
-if(${END_BUILD})
-    return()
-endif()
 
 # project constants
 include(${CMAKE_MODULE_PATH}/prep/constants.cmake)

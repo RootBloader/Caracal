@@ -24,12 +24,11 @@ echo "Caracal $BUILD_VERSION ($CONFIG) on branch $BRANCH"
 
 mkdir -p build && cd build
 
-# BUILD_DOCS defaults ON and hard-requires Doxygen 1.10+ with graphviz dot,
-# despite upstream docs calling both optional. BUILD_TESTS is not needed here.
-# .NET must be on PATH: the settings window and installer are WPF projects.
+# BUILD_TESTS is upstream's test suite; test.sh builds the caracal_test_*
+# targets instead. .NET must be on PATH: the settings window and installer are
+# WPF projects.
 cmake -G Ninja \
   -DCMAKE_BUILD_TYPE="$CONFIG" \
-  -DBUILD_DOCS=OFF \
   -DBUILD_TESTS=OFF \
   ..
 

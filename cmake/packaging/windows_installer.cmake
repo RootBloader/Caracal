@@ -1,15 +1,7 @@
-# The Caracal installer.
-#
-# Replaces the NSIS package. What CPack used to generate — project.nsi, the eight
-# component sections, the hidden -StopCaracal section, and the two hooks that
-# shelled out to caracal-setup.ps1 — is now one WPF executable in caracal-installer/
-# with the install tree appended to it.
-#
-# This file does not use CPack at all. `cmake --install` writes the same tree the
-# CPack generator would have staged, because it runs the same install() rules;
-# what it does not do is offer a component tree, which is the point. Every
-# component installs. The CPACK_COMPONENT_* display names and descriptions in
-# windows.cmake have no effect on this package.
+# The Caracal installer: one WPF executable built from caracal-installer/, with
+# the install tree appended to it. package-installer.ps1 stages that tree with
+# `cmake --install`, which runs the install() rules in windows.cmake. Every
+# component installs; the installer has no component selection.
 
 find_program(POWERSHELL_EXECUTABLE
         NAMES pwsh.exe powershell.exe

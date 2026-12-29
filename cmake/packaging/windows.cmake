@@ -133,29 +133,10 @@ cmake_path(CONVERT "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/assets/shaders"
 cmake_path(CONVERT "${CMAKE_BINARY_DIR}/assets/shaders" TO_NATIVE_PATH_LIST shaders_in_build_dest_native)
 execute_process(COMMAND cmd.exe /c mklink /J "${shaders_in_build_dest_native}" "${shaders_in_build_src_native}")
 
-# Left unset deliberately. CPACK_PACKAGE_ICON only ever fed the CPack
-# generators, and the one package this project builds is the WPF installer,
-# which carries caracal.ico as an exe resource.
-unset(CPACK_PACKAGE_ICON)
-
-# The name of the directory that will be created in C:/Program files/
-set(CPACK_PACKAGE_INSTALL_DIRECTORY "${CPACK_PACKAGE_NAME}")
-
-
-# include specific packaging
-#
 # One package: the .exe, built by cmake/packaging/windows_installer.cmake from
 # the WPF project in caracal-installer/. Build it with
-# `cmake --build build --target installer`.
-#
-# NSIS and WiX are both gone. windows_nsis.cmake generated project.nsi and
-# windows_wix.cmake drove the MSI; the CPACK_COMPONENT_* tree existed only for
-# those generators to read, so it went with them. The installer has no component
-# selection and installs everything.
-#
-# windows_nsis.cmake itself is deleted. The behaviour it carried that was not in
-# the setup script — stopping a running host before the first file is written,
-# the Start Menu entries, the deletes for the shortcut names earlier versions
-# used — is in StopHostStep and ShortcutsStep.
+# `cmake --build build --target installer`. It has no component selection and
+# installs everything; stopping a running host, the Start Menu entries and the
+# shortcut cleanup are StopHostStep and ShortcutsStep in caracal-installer/.
 include(${CMAKE_MODULE_PATH}/packaging/windows_installer.cmake)
 

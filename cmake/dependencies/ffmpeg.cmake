@@ -5,15 +5,7 @@ include_guard(GLOBAL)
 
 # ffmpeg pre-compiled binaries
 if(NOT DEFINED FFMPEG_PREPARED_BINARIES)
-    # Set platform-specific libraries
-    if(WIN32)
-        set(FFMPEG_PLATFORM_LIBRARIES mfplat ole32 strmiids mfuuid vpl)
-    elseif(FREEBSD)
-        # numa is not available on FreeBSD
-        set(FFMPEG_PLATFORM_LIBRARIES va va-drm va-x11 X11)
-    elseif(UNIX AND NOT APPLE)
-        set(FFMPEG_PLATFORM_LIBRARIES numa va va-drm va-x11 X11)
-    endif()
+    set(FFMPEG_PLATFORM_LIBRARIES mfplat ole32 strmiids mfuuid vpl)
 
     # Keep this release and its checksums in sync with third-party/build-deps.
     # The source archive has no Git tags to resolve at configure time.
@@ -66,15 +58,8 @@ else()
     # User provided FFMPEG_PREPARED_BINARIES path
     message(STATUS "Using user-specified FFmpeg binaries at ${FFMPEG_PREPARED_BINARIES}")
 
-    # Set platform-specific libraries
     if(NOT DEFINED FFMPEG_PLATFORM_LIBRARIES)
-        if(WIN32)
-            set(FFMPEG_PLATFORM_LIBRARIES mfplat ole32 strmiids mfuuid vpl)
-        elseif(FREEBSD)
-            set(FFMPEG_PLATFORM_LIBRARIES va va-drm va-x11 X11)
-        elseif(UNIX AND NOT APPLE)
-            set(FFMPEG_PLATFORM_LIBRARIES numa va va-drm va-x11 X11)
-        endif()
+        set(FFMPEG_PLATFORM_LIBRARIES mfplat ole32 strmiids mfuuid vpl)
     endif()
 
     # Set base FFmpeg libraries (always required)
