@@ -253,6 +253,32 @@ target_link_libraries(caracal_test_display_color
         ${PLATFORM_LIBRARIES})
 target_compile_options(caracal_test_display_color PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
 
+# config::parse() against a sunshine.conf that still names encoder keys this
+# build no longer has. Configs from Sunshine and older Caracal builds carry
+# them, and the host has to warn about each one and start anyway.
+add_executable(caracal_test_config EXCLUDE_FROM_ALL
+        "${CMAKE_SOURCE_DIR}/tests/unit/test_config.cpp"
+        "${CMAKE_SOURCE_DIR}/src/config.cpp"
+        "${CMAKE_SOURCE_DIR}/src/file_handler.cpp"
+        "${CMAKE_SOURCE_DIR}/src/logging.cpp")
+set_target_properties(caracal_test_config PROPERTIES CXX_STANDARD 23)
+target_compile_definitions(caracal_test_config PRIVATE ${SUNSHINE_DEFINITIONS})
+target_include_directories(caracal_test_config PRIVATE
+        "${CMAKE_SOURCE_DIR}"
+        "${CARACAL_GTEST_SOURCE_DIR}/googletest/include")
+target_link_libraries(caracal_test_config
+        gtest
+        gtest_main
+        nlohmann_json::nlohmann_json
+        ${Boost_LIBRARIES}
+        ${CMAKE_THREAD_LIBS_INIT}
+        ${FFMPEG_LIBRARIES}  # this is included only for logging
+        libdisplaydevice::display_device  # this is included only for logging
+        ${OPENSSL_LIBRARIES}
+        user32
+        ${PLATFORM_LIBRARIES})
+target_compile_options(caracal_test_config PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+
 add_custom_target(caracal_tests DEPENDS
         caracal_test_jumpstart
         caracal_test_legacy_pairing
@@ -260,6 +286,7 @@ add_custom_target(caracal_tests DEPENDS
         caracal_test_application_identity
         caracal_test_audio
         caracal_test_clipboard
+        caracal_test_config
         caracal_test_crate
         caracal_test_display_color
         caracal_test_pipes)
