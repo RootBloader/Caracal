@@ -5,8 +5,11 @@ itself are in its own history.
 
 ## [Unreleased]
 
-- The installer is 16 MB smaller & an install takes 44 MB less space. `Caracal.exe` & the four tools no longer carry the debug info that came with the prebuilt FFmpeg & MSYS2 libraries. `Caracal.exe` went from 66 to 49 MB.
+## [2.5.1] - 2026-12-29
+
+- The installer is 16 MB smaller & an install takes 44 MB less space. `Caracal.exe` & the four tools no longer carry the debug info that came with the prebuilt FFmpeg & MSYS2 libraries. `Caracal.exe` went from 66 to 48 MB.
 - Four Advanced settings that did nothing are gone: Display Restore Delay, HDR Black Screen Workaround, Dummy Plug HDR Workaround & Restore From Original Layout. Changing them had no effect. If `sunshine.conf` still sets one, Caracal ignores the line.
+- Saving a pairing replaces `sunshine_state.json` in one step. It used to be rewritten in place, so a power cut at that moment could leave half a file.
 
 ## [2.5.0] - 2026-12-28
 
