@@ -92,8 +92,6 @@ namespace display_helper_integration::helpers {
       snapshot.virtual_display_ready_since = session.virtual_display_ready_since;
       snapshot.virtual_display_topology_snapshot = session.virtual_display_topology_snapshot;
       snapshot.pre_virtual_display_refresh_rates = session.pre_virtual_display_refresh_rates;
-      snapshot.gen1_framegen_fix = session.gen1_framegen_fix;
-      snapshot.gen2_framegen_fix = session.gen2_framegen_fix;
       snapshot.framegen_refresh_rate = session.framegen_refresh_rate;
       snapshot.framegen_refresh_multiplier = session.framegen_refresh_multiplier;
       return snapshot;
@@ -157,16 +155,6 @@ namespace display_helper_integration::helpers {
       }
     }
 
-    std::optional<int> positive_dimension_to_int(unsigned int value) {
-      if (value == 0) {
-        return std::nullopt;
-      }
-      return static_cast<int>(std::min<unsigned int>(
-        value,
-        static_cast<unsigned int>(std::numeric_limits<int>::max())
-      ));
-    }
-
     double get_refresh_rate_value(const display_device::FloatingPoint &value) {
       return std::visit(
         [](const auto &v) -> double {
@@ -221,14 +209,6 @@ namespace display_helper_integration::helpers {
     }
   }
 
-  std::optional<display_device::Resolution> SessionDisplayConfigurationHelper::initial_virtual_display_resolution() const {
-    const auto cfg = initial_virtual_display_configuration();
-    if (!cfg || !cfg->m_resolution || cfg->m_resolution->m_width == 0 || cfg->m_resolution->m_height == 0) {
-      return std::nullopt;
-    }
-    return cfg->m_resolution;
-  }
-
   std::optional<display_device::SingleDisplayConfiguration> SessionDisplayConfigurationHelper::initial_virtual_display_configuration() const {
     const auto parsed = display_device::parse_configuration(effective_video_config_, session_);
     const auto *cfg = std::get_if<display_device::SingleDisplayConfiguration>(&parsed);
@@ -256,20 +236,7 @@ namespace display_helper_integration::helpers {
     BOOST_LOG(debug) << "layout_flags.arrangement: " << static_cast<int>(layout_flags.arrangement);
     builder.set_virtual_display_arrangement(layout_flags.arrangement);
 
-    auto &overrides = builder.mutable_session_overrides();
-    if (session_.width > 0) {
-      overrides.width_override = session_.width;
-    }
-    if (session_.height > 0) {
-      overrides.height_override = session_.height;
-    }
-    if (session_.framegen_refresh_rate && *session_.framegen_refresh_rate > 0) {
-      overrides.framegen_refresh_override = session_.framegen_refresh_rate;
-      overrides.fps_override = session_.framegen_refresh_rate;
-    } else if (session_.fps > 0) {
-      overrides.fps_override = session_.fps;
-    }
-    overrides.virtual_display_override = session_.virtual_display;
+    builder.mutable_session_overrides().virtual_display_override = session_.virtual_display;
 
     const int effective_width = session_.width;
     BOOST_LOG(debug) << "effective_width: " << effective_width;
@@ -350,20 +317,6 @@ namespace display_helper_integration::helpers {
     auto &overrides = builder.mutable_session_overrides();
     overrides.device_id_override = target_device_id.empty() ? std::nullopt : std::optional<std::string>(target_device_id);
     overrides.virtual_display_override = true;
-    if (vd_cfg.m_resolution) {
-      overrides.width_override = positive_dimension_to_int(vd_cfg.m_resolution->m_width);
-      overrides.height_override = positive_dimension_to_int(vd_cfg.m_resolution->m_height);
-    }
-    if (!overrides.width_override && effective_width > 0) {
-      overrides.width_override = effective_width;
-    }
-    if (!overrides.height_override && effective_height > 0) {
-      overrides.height_override = effective_height;
-    }
-    if (display_fps > 0) {
-      overrides.fps_override = display_fps;
-    }
-    overrides.framegen_refresh_override = session_.framegen_refresh_rate;
 
     builder.set_configuration(vd_cfg);
     builder.set_virtual_display_watchdog(true);
@@ -378,20 +331,6 @@ namespace display_helper_integration::helpers {
     const int effective_height,
     const int display_fps
   ) const {
-    const bool dummy_plug_mode = effective_video_config_.dd.wa.dummy_plug_hdr10;
-    const bool gen1_framegen_fix = session_.gen1_framegen_fix;
-    const bool gen2_framegen_fix = session_.gen2_framegen_fix;
-    // Vibeshine also forced the highest refresh rate as a best-effort stand-in when
-    // frame_limiter_disable_vsync was set and its NVIDIA control panel path was
-    // unavailable. That path is frame_limiter.cpp, which this fork does not carry, so
-    // the stand-in had nothing to stand in for: on a machine where the control panel
-    // was available it disabled itself, and where it was not, it forced a refresh
-    // change nothing had asked for. The setting is gone with it.
-    bool should_force_refresh = gen1_framegen_fix || gen2_framegen_fix;
-    if (dummy_plug_mode && !gen1_framegen_fix && !gen2_framegen_fix) {
-      should_force_refresh = false;
-    }
-
     const auto parsed = display_device::parse_configuration(effective_video_config_, session_);
     if (const auto *cfg = std::get_if<display_device::SingleDisplayConfiguration>(&parsed)) {
       auto cfg_effective = *cfg;
@@ -408,17 +347,6 @@ namespace display_helper_integration::helpers {
 
       const bool resolution_disabled = effective_video_config_.dd.resolution_option == config::video_t::dd_t::resolution_option_e::disabled;
       const bool refresh_rate_disabled = effective_video_config_.dd.refresh_rate_option == config::video_t::dd_t::refresh_rate_option_e::disabled;
-
-      if (should_force_refresh) {
-        cfg_effective.m_refresh_rate = display_device::Rational {10000u, 1u};
-        // Only set resolution if user hasn't explicitly disabled resolution changes
-        if (!resolution_disabled && !cfg_effective.m_resolution && effective_width >= 0 && effective_height >= 0) {
-          cfg_effective.m_resolution = display_device::Resolution {
-            static_cast<unsigned int>(effective_width),
-            static_cast<unsigned int>(effective_height)
-          };
-        }
-      }
 
       apply_resolution_refresh_overrides(cfg_effective, effective_width, effective_height, display_fps, resolution_disabled, refresh_rate_disabled);
 

@@ -16,7 +16,6 @@
 #include <vector>
 
 // local includes
-#include "move_by_copy.h"
 #include "utility.h"
 
 namespace task_pool_util {

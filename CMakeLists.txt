@@ -13,16 +13,6 @@ add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-ffile-prefix-map=${CMAKE_SOURC
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-set(PROJECT_LICENSE "GPL-3.0-only")
-
-set(PROJECT_FQDN "com.RootBloader.Caracal")
-
-set(PROJECT_BRIEF_DESCRIPTION "Game streaming host for Serval")  # must be <= 35 characters
-
-set(PROJECT_LONG_DESCRIPTION "Low latency game streaming to Serval on a Mac, with hardware encoding on AMD, \
-Intel and Nvidia GPUs and software encoding as a fallback. Settings and device pairing live in the Caracal app, \
-which the host runs itself.")
-
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     message(STATUS "Setting build type to 'Release' as none was specified.")
     set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Choose the type of build." FORCE)

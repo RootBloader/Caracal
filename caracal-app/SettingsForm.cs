@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using Caracal.App.Config;
 using Caracal.App.Interop;
+using static Caracal.App.PageParts;
 
 namespace Caracal.App;
 
@@ -25,11 +26,6 @@ public sealed class SettingsForm(
     Action<string> toggleEncoderSection)
 {
     private ConfigSnapshot Snapshot => session.Snapshot!;
-
-    private static T Res<T>(string key)
-    {
-        return (T)Application.Current.Resources[key];
-    }
 
     /// <summary>True when the host streams virtual displays (the Headless state).</summary>
     public bool HeadlessOn
@@ -552,62 +548,4 @@ public sealed class SettingsForm(
 
         return grid;
     }
-
-    private static UIElement SectionHeader(string title)
-    {
-        return new TextBlock
-        {
-            Text = title.ToUpperInvariant(),
-            Style = Res<Style>("SectionHeaderText"),
-            Margin = new Thickness(3, 12, 3, 4),
-        };
-    }
-
-    private static UIElement Card(IEnumerable<UIElement> rows)
-    {
-        var stack = new StackPanel();
-        bool first = true;
-        foreach (var row in rows)
-        {
-            if (!first)
-            {
-                stack.Children.Add(new Border
-                {
-                    Height = 1,
-                    Background = Res<SolidColorBrush>("HairlineBrush"),
-                    Margin = new Thickness(12, 0, 0, 0),
-                });
-            }
-            first = false;
-            stack.Children.Add(row);
-        }
-        return new Border
-        {
-            Background = Res<SolidColorBrush>("CardBrush"),
-            CornerRadius = new CornerRadius(10),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x1A, 0, 0, 0)),
-            BorderThickness = new Thickness(1),
-            Child = stack,
-        };
-    }
-
-    private static Border Pill(string text, Color background, Color foreground)
-    {
-        return new Border
-        {
-            Background = new SolidColorBrush(background),
-            CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(4, 1, 4, 1),
-            Margin = new Thickness(5, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock
-            {
-                Text = text,
-                FontSize = 8.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(foreground),
-            },
-        };
-    }
-
 }

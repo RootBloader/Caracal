@@ -24,12 +24,9 @@ echo "Caracal $BUILD_VERSION ($CONFIG) on branch $BRANCH"
 
 mkdir -p build && cd build
 
-# BUILD_TESTS is upstream's test suite; test.sh builds the caracal_test_*
-# targets instead. .NET must be on PATH: the settings window and installer are
-# WPF projects.
+# .NET must be on PATH: the settings window and installer are WPF projects.
 cmake -G Ninja \
   -DCMAKE_BUILD_TYPE="$CONFIG" \
-  -DBUILD_TESTS=OFF \
   ..
 
 ninja

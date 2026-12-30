@@ -321,19 +321,6 @@ namespace audio {
     return control_shared.ref();
   }
 
-  bool is_audio_ctx_sink_available(const audio_ctx_t &ctx) {
-    if (!ctx.control) {
-      return false;
-    }
-
-    const std::string &sink = ctx.sink.host.empty() ? config::audio.sink : ctx.sink.host;
-    if (sink.empty()) {
-      return false;
-    }
-
-    return ctx.control->is_sink_available(sink);
-  }
-
   /**
    * @brief Select the Opus stream configuration for a channel count and quality tier.
    */

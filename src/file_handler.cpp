@@ -15,17 +15,6 @@
 #include "logging.h"
 
 namespace file_handler {
-  std::string get_parent_directory(const std::string &path) {
-    // remove any trailing path separators
-    std::string trimmed_path = path;
-    while (!trimmed_path.empty() && trimmed_path.back() == '/') {
-      trimmed_path.pop_back();
-    }
-
-    std::filesystem::path p(trimmed_path);
-    return p.parent_path().string();
-  }
-
   bool make_directory(const std::string &path) {
     // first, check if the directory already exists
     if (std::filesystem::exists(path)) {

@@ -18,10 +18,6 @@
 	path = third-party/Simple-Web-Server
 	url = https://github.com/LizardByte-infrastructure/Simple-Web-Server.git
 	branch = master
-[submodule "third-party/tray"]
-	path = third-party/tray
-	url = https://github.com/LizardByte/tray.git
-	branch = master
 [submodule "third-party/ViGEmClient"]
 	path = third-party/ViGEmClient
 	url = https://github.com/LizardByte/Virtual-Gamepad-Emulation-Client.git

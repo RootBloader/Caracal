@@ -19,7 +19,7 @@
 #include "config_schema.h"
 #include "crypto.h"
 #include "display_device.h"
-#include "display_helper_integration.h"
+#include "platform/windows/display_helper_integration.h"
 #include "file_handler.h"
 #include "host_config.h"
 #include "logging.h"

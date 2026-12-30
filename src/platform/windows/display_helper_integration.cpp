@@ -65,19 +65,11 @@ namespace {
     return h;
   }
 
+  // The session fields an APPLY reads, kept while it waits for a user session.
   struct PendingSessionSnapshot {
-    int width = 0;
-    int height = 0;
-    int fps = 0;
-    bool enable_hdr = false;
-    bool enable_sops = false;
     bool virtual_display = false;
     std::string virtual_display_device_id;
     std::optional<std::chrono::steady_clock::time_point> virtual_display_ready_since;
-    std::optional<int> framegen_refresh_rate;
-    int framegen_refresh_multiplier = 1;
-    bool gen1_framegen_fix = false;
-    bool gen2_framegen_fix = false;
   };
 
   struct PendingApplyState {
@@ -132,18 +124,9 @@ namespace {
 
     if (request.session) {
       state.session_id = request.session->id;
-      state.session_snapshot.width = request.session->width;
-      state.session_snapshot.height = request.session->height;
-      state.session_snapshot.fps = request.session->fps;
-      state.session_snapshot.enable_hdr = rtsp_stream::effective_hdr_requested(*request.session);
-      state.session_snapshot.enable_sops = request.session->enable_sops;
       state.session_snapshot.virtual_display = request.session->virtual_display;
       state.session_snapshot.virtual_display_device_id = request.session->virtual_display_device_id;
       state.session_snapshot.virtual_display_ready_since = request.session->virtual_display_ready_since;
-      state.session_snapshot.framegen_refresh_rate = request.session->framegen_refresh_rate;
-      state.session_snapshot.framegen_refresh_multiplier = request.session->framegen_refresh_multiplier;
-      state.session_snapshot.gen1_framegen_fix = request.session->gen1_framegen_fix;
-      state.session_snapshot.gen2_framegen_fix = request.session->gen2_framegen_fix;
     }
 
     return state;
@@ -679,22 +662,8 @@ namespace {
     }
   }
 
-  struct session_dd_fields_t {
-    int width = -1;
-    int height = -1;
-    int fps = -1;
-    bool enable_hdr = false;
-    bool enable_sops = false;
-    bool virtual_display = false;
-    std::string virtual_display_device_id;
-    std::optional<int> framegen_refresh_rate;
-    int framegen_refresh_multiplier = 1;
-    bool gen1_framegen_fix = false;
-    bool gen2_framegen_fix = false;
-  };
-
   static std::mutex g_session_mutex;
-  static std::optional<session_dd_fields_t> g_active_session_dd;
+  static bool g_active_session_virtual_display {false};
 
   // Tracks whether we've recently requested a helper REVERT and therefore expect a restore loop to be active.
   // Used to avoid spamming DISARM frames and to enable a kill-switch if IPC is wedged.
@@ -754,11 +723,6 @@ namespace {
     return false;
   }
 
-  // Active session display parameters snapshot for re-apply on reconnect.
-  // We do NOT cache serialized JSON, only the subset of session fields that
-  // affect display configuration. On reconnect, we rebuild the full
-  // SingleDisplayConfiguration from current Sunshine config + these fields.
-
   bool dd_feature_enabled() {
     using config_option_e = config::video_t::dd_t::config_option_e;
     if (config::video.dd.configuration_option != config_option_e::disabled) {
@@ -773,7 +737,7 @@ namespace {
     }
 
     std::lock_guard<std::mutex> lg(g_session_mutex);
-    return g_active_session_dd && g_active_session_dd->virtual_display;
+    return g_active_session_virtual_display;
   }
 
   bool shutdown_requested() {
@@ -1028,38 +992,21 @@ namespace {
 
   static void set_active_session(
     const rtsp_stream::launch_session_t &session,
-    std::optional<std::string> device_id_override = std::nullopt,
-    std::optional<int> fps_override = std::nullopt,
-    std::optional<int> width_override = std::nullopt,
-    std::optional<int> height_override = std::nullopt,
-    std::optional<bool> virtual_display_override = std::nullopt,
-    std::optional<int> framegen_refresh_override = std::nullopt
+    const display_helper_integration::ActiveSessionState &overrides
   ) {
     std::lock_guard<std::mutex> lg(g_session_mutex);
-    const int effective_fps = fps_override ? *fps_override : (session.framegen_refresh_rate && *session.framegen_refresh_rate > 0 ? *session.framegen_refresh_rate : session.fps);
-    g_active_session_dd = session_dd_fields_t {
-      .width = width_override ? *width_override : session.width,
-      .height = height_override ? *height_override : session.height,
-      .fps = effective_fps,
-      .enable_hdr = rtsp_stream::effective_hdr_requested(session),
-      .enable_sops = session.enable_sops,
-      .virtual_display = virtual_display_override ? *virtual_display_override : session.virtual_display,
-      .virtual_display_device_id = device_id_override ? *device_id_override : session.virtual_display_device_id,
-      .framegen_refresh_rate = framegen_refresh_override ? framegen_refresh_override : session.framegen_refresh_rate,
-      .framegen_refresh_multiplier = session.framegen_refresh_multiplier,
-      .gen1_framegen_fix = session.gen1_framegen_fix,
-      .gen2_framegen_fix = session.gen2_framegen_fix,
-    };
-    if (!g_active_session_dd->virtual_display_device_id.empty()) {
+    g_active_session_virtual_display = overrides.virtual_display_override.value_or(session.virtual_display);
+    const auto device_id = overrides.device_id_override.value_or(session.virtual_display_device_id);
+    if (!device_id.empty()) {
       // Persist so the helper (including the boot-time restore task) can exclude this
       // device from snapshots/baselines even when its EDID is not classifiable.
-      statefile::remember_virtual_display_device(g_active_session_dd->virtual_display_device_id);
+      statefile::remember_virtual_display_device(device_id);
     }
   }
 
   static void clear_active_session() {
     std::lock_guard<std::mutex> lg(g_session_mutex);
-    g_active_session_dd.reset();
+    g_active_session_virtual_display = false;
   }
 
   std::optional<std::string> build_helper_apply_payload(const display_helper_integration::DisplayApplyRequest &request) {
@@ -1081,9 +1028,6 @@ namespace {
       return std::nullopt;
     }
 
-    if (request.attach_hdr_toggle_flag) {
-      j["wa_hdr_toggle"] = true;
-    }
 
     if (request.virtual_display_arrangement) {
       j["sunshine_virtual_layout"] = virtual_layout_to_string(*request.virtual_display_arrangement);
@@ -1117,10 +1061,6 @@ namespace {
       j["sunshine_device_refresh_rate_overrides"] = std::move(overrides);
     }
 
-    // Pass golden-first restore preference to helper
-    if (config::video.dd.always_restore_from_golden) {
-      j["sunshine_always_restore_from_golden"] = true;
-    }
     j["sunshine_restore_on_disconnect"] = config::video.dd.config_revert_on_disconnect;
 
     // Always carry the exclusion list: a hard-restarted helper has no SNAPSHOT_CURRENT
@@ -1134,13 +1074,6 @@ namespace {
       BOOST_LOG(warning) << "Display helper: APPLY goes without the snapshot exclusion list; a restarted helper may snapshot virtual displays.";
     }
 
-    return j.dump();
-  }
-
-  std::string build_revert_payload(bool prefer_golden_if_current_missing) {
-    nlohmann::json j = nlohmann::json::object();
-    j["sunshine_prefer_golden_if_current_missing"] = prefer_golden_if_current_missing;
-    j["sunshine_always_restore_from_golden"] = config::video.dd.always_restore_from_golden;
     return j.dump();
   }
 
@@ -1238,15 +1171,7 @@ namespace display_helper_integration {
           if (request.session) {
             g_restore_expected.store(false, std::memory_order_relaxed);
             note_successful_apply();
-            set_active_session(
-              *request.session,
-              request.session_overrides.device_id_override,
-              request.session_overrides.fps_override,
-              request.session_overrides.width_override,
-              request.session_overrides.height_override,
-              request.session_overrides.virtual_display_override,
-              request.session_overrides.framegen_refresh_override
-            );
+            set_active_session(*request.session, request.session_overrides);
             if (request.enable_virtual_display_watchdog) {
               platf::display_helper::Coordinator::instance().set_virtual_display_watchdog_enabled(true);
             }
@@ -1294,15 +1219,7 @@ namespace display_helper_integration {
       (void) apply_topology_definition(request.topology, "in-process");
 
       note_successful_apply();
-      set_active_session(
-        *request.session,
-        request.session_overrides.device_id_override,
-        request.session_overrides.fps_override,
-        request.session_overrides.width_override,
-        request.session_overrides.height_override,
-        request.session_overrides.virtual_display_override,
-        request.session_overrides.framegen_refresh_override
-      );
+      set_active_session(*request.session, request.session_overrides);
       if (request.enable_virtual_display_watchdog) {
         platf::display_helper::Coordinator::instance().set_virtual_display_watchdog_enabled(true);
       }
@@ -1325,18 +1242,17 @@ namespace display_helper_integration {
     return apply_internal(request, true);
   }
 
-  bool revert(bool prefer_golden_if_current_missing) {
+  bool revert() {
     clear_pending_apply();
     if (!ensure_helper_started()) {
       BOOST_LOG(warning) << "Display helper unavailable; cannot send revert.";
       return false;
     }
-    const bool ok = platf::display_helper_client::send_revert(build_revert_payload(prefer_golden_if_current_missing));
-    const auto revert_mode = prefer_golden_if_current_missing ? " (prefer golden if current missing)." : ".";
+    const bool ok = platf::display_helper_client::send_revert();
     if (ok) {
-      BOOST_LOG(info) << "Display helper: REVERT dispatched" << revert_mode;
+      BOOST_LOG(info) << "Display helper: REVERT dispatched.";
     } else {
-      BOOST_LOG(warning) << "Display helper: REVERT dispatch failed" << revert_mode;
+      BOOST_LOG(warning) << "Display helper: REVERT dispatch failed.";
     }
     if (ok) {
       g_restore_expected.store(true, std::memory_order_relaxed);
@@ -1349,20 +1265,6 @@ namespace display_helper_integration {
 
   bool disarm_pending_restore() {
     return disarm_helper_restore_if_running();
-  }
-
-  bool export_golden_restore() {
-    if (!ensure_helper_started()) {
-      BOOST_LOG(warning) << "Display helper unavailable; cannot export golden snapshot.";
-      return false;
-    }
-    const bool ok = platf::display_helper_client::send_export_golden(build_snapshot_exclude_payload());
-    if (ok) {
-      BOOST_LOG(debug) << "Display helper: EXPORT_GOLDEN dispatched.";
-    } else {
-      BOOST_LOG(warning) << "Display helper: EXPORT_GOLDEN dispatch failed.";
-    }
-    return ok;
   }
 
   bool reset_persistence() {
@@ -1444,18 +1346,9 @@ namespace display_helper_integration {
     std::optional<rtsp_stream::launch_session_t> session;
     if (pending.has_session) {
       rtsp_stream::launch_session_t snapshot {};
-      snapshot.width = pending.session_snapshot.width;
-      snapshot.height = pending.session_snapshot.height;
-      snapshot.fps = pending.session_snapshot.fps;
-      snapshot.enable_hdr = pending.session_snapshot.enable_hdr;
-      snapshot.enable_sops = pending.session_snapshot.enable_sops;
       snapshot.virtual_display = pending.session_snapshot.virtual_display;
       snapshot.virtual_display_device_id = pending.session_snapshot.virtual_display_device_id;
       snapshot.virtual_display_ready_since = pending.session_snapshot.virtual_display_ready_since;
-      snapshot.framegen_refresh_rate = pending.session_snapshot.framegen_refresh_rate;
-      snapshot.framegen_refresh_multiplier = pending.session_snapshot.framegen_refresh_multiplier;
-      snapshot.gen1_framegen_fix = pending.session_snapshot.gen1_framegen_fix;
-      snapshot.gen2_framegen_fix = pending.session_snapshot.gen2_framegen_fix;
       session = std::move(snapshot);
       pending.request.session = &*session;
     } else {
@@ -1492,11 +1385,6 @@ namespace display_helper_integration {
       }
     }
     return ok;
-  }
-
-  bool has_pending_apply() {
-    std::lock_guard<std::mutex> lock(pending_apply_mutex());
-    return pending_apply_state().has_value();
   }
 
   void clear_pending_apply() {
@@ -1571,234 +1459,6 @@ namespace display_helper_integration {
     }
   }
 
-  namespace {
-    constexpr double kEdidRefreshToleranceHz = 0.5;
-
-    struct ParsedEdidRefreshInfo {
-      bool present {false};
-      std::optional<int> max_vertical_hz;
-      double max_timing_hz {0.0};
-    };
-
-    void consider_timing(double hz, ParsedEdidRefreshInfo &out) {
-      if (!std::isfinite(hz) || hz <= 0.0) {
-        return;
-      }
-      if (hz > out.max_timing_hz) {
-        out.max_timing_hz = hz;
-      }
-    }
-
-    void parse_detailed_descriptor(const uint8_t *descriptor, ParsedEdidRefreshInfo &out) {
-      if (!descriptor) {
-        return;
-      }
-
-      const uint16_t pixel_clock = static_cast<uint16_t>(descriptor[0] | (static_cast<uint16_t>(descriptor[1]) << 8));
-      if (pixel_clock == 0) {
-        if (descriptor[3] == 0xFD) {
-          const int max_vertical = static_cast<int>(descriptor[6]);
-          if (max_vertical > 0 && max_vertical < 2000) {
-            if (!out.max_vertical_hz || max_vertical > *out.max_vertical_hz) {
-              out.max_vertical_hz = max_vertical;
-            }
-          }
-        }
-        return;
-      }
-
-      const uint16_t h_active = static_cast<uint16_t>(descriptor[2] | (static_cast<uint16_t>(descriptor[4] & 0xF0) << 4));
-      const uint16_t h_blanking = static_cast<uint16_t>(descriptor[3] | (static_cast<uint16_t>(descriptor[4] & 0x0F) << 8));
-      const uint16_t v_active = static_cast<uint16_t>(descriptor[5] | (static_cast<uint16_t>(descriptor[7] & 0xF0) << 4));
-      const uint16_t v_blanking = static_cast<uint16_t>(descriptor[6] | (static_cast<uint16_t>(descriptor[7] & 0x0F) << 8));
-      const uint32_t h_total = static_cast<uint32_t>(h_active) + static_cast<uint32_t>(h_blanking);
-      const uint32_t v_total = static_cast<uint32_t>(v_active) + static_cast<uint32_t>(v_blanking);
-      if (h_total == 0 || v_total == 0) {
-        return;
-      }
-
-      const double pixel_clock_hz = static_cast<double>(pixel_clock) * 10000.0;
-      double refresh_hz = pixel_clock_hz / (static_cast<double>(h_total) * static_cast<double>(v_total));
-      if ((descriptor[17] & 0x80) != 0) {
-        refresh_hz *= 2.0;
-      }
-
-      consider_timing(refresh_hz, out);
-    }
-
-    ParsedEdidRefreshInfo parse_edid_refresh(const std::vector<std::byte> &edid) {
-      ParsedEdidRefreshInfo info;
-      if (edid.empty()) {
-        return info;
-      }
-      info.present = true;
-      if (edid.size() < 128) {
-        return info;
-      }
-
-      const auto *bytes = reinterpret_cast<const uint8_t *>(edid.data());
-      const auto parse_block_descriptors = [&](const uint8_t *block, std::size_t start, std::size_t end) {
-        if (!block || start >= end) {
-          return;
-        }
-        for (std::size_t offset = start; offset + 17 < end; offset += 18) {
-          parse_detailed_descriptor(block + offset, info);
-        }
-      };
-
-      parse_block_descriptors(bytes, 54, 126);
-
-      const std::size_t block_count = edid.size() / 128;
-      const uint8_t extension_count = bytes[126];
-      const std::size_t max_extensions = std::min<std::size_t>(extension_count, block_count > 0 ? block_count - 1 : 0);
-      for (std::size_t idx = 0; idx < max_extensions; ++idx) {
-        const std::size_t block_start = (idx + 1) * 128;
-        if (block_start + 128 > edid.size()) {
-          break;
-        }
-        const auto *ext = bytes + block_start;
-        if (ext[0] == 0x02) {
-          const uint8_t dtd_offset = ext[2];
-          if (dtd_offset >= 4 && dtd_offset < 127) {
-            const std::size_t start = block_start + dtd_offset;
-            const std::size_t end = block_start + 127;
-            for (std::size_t offset = start; offset + 17 < end; offset += 18) {
-              parse_detailed_descriptor(bytes + offset, info);
-            }
-          }
-        }
-      }
-
-      return info;
-    }
-
-    std::vector<std::byte> read_edid_for_device_id(const std::string &device_id) {
-      if (device_id.empty()) {
-        return {};
-      }
-      try {
-        display_device::DisplayRecoveryBehaviorGuard guard(display_device::DisplayRecoveryBehavior::Skip);
-        auto api = std::make_shared<display_device::WinApiLayer>();
-        auto display_data = api->queryDisplayConfig(display_device::QueryType::All);
-        if (!display_data) {
-          return {};
-        }
-
-        auto source_data = display_device::win_utils::collectSourceDataForMatchingPaths(*api, display_data->m_paths);
-        auto it = source_data.find(device_id);
-        if (it == source_data.end()) {
-          for (const auto &entry : source_data) {
-            if (boost::iequals(entry.first, device_id)) {
-              it = source_data.find(entry.first);
-              break;
-            }
-          }
-        }
-
-        if (it == source_data.end() || it->second.m_source_id_to_path_index.empty()) {
-          return {};
-        }
-
-        const UINT32 source_id = it->second.m_active_source.value_or(it->second.m_source_id_to_path_index.begin()->first);
-        const auto path_it = it->second.m_source_id_to_path_index.find(source_id);
-        if (path_it == it->second.m_source_id_to_path_index.end()) {
-          return {};
-        }
-
-        const std::size_t path_index = path_it->second;
-        if (path_index >= display_data->m_paths.size()) {
-          return {};
-        }
-
-        const auto &path = display_data->m_paths[path_index];
-        return api->getEdid(path);
-      } catch (const std::exception &ex) {
-        BOOST_LOG(warning) << "Display helper: failed to read EDID for device " << device_id << ": " << ex.what();
-      } catch (...) {
-        BOOST_LOG(warning) << "Display helper: failed to read EDID for device " << device_id << " due to unknown error.";
-      }
-
-      return {};
-    }
-
-    std::optional<display_device::EnumeratedDevice> find_device_for_hint(const std::string &hint) {
-      if (hint.empty()) {
-        return std::nullopt;
-      }
-
-      auto devices = enumerate_devices(display_device::DeviceEnumerationDetail::Minimal);
-      if (!devices) {
-        return std::nullopt;
-      }
-
-      for (const auto &device : *devices) {
-        if (device_id_equals_ci(device.m_device_id, hint) || device_id_equals_ci(device.m_display_name, hint) ||
-            device_id_equals_ci(device.m_friendly_name, hint)) {
-          return device;
-        }
-      }
-
-      return std::nullopt;
-    }
-  }  // namespace
-
-  std::optional<FramegenEdidSupportResult> framegen_edid_refresh_support(
-    const std::string &device_hint,
-    const std::vector<int> &targets_hz
-  ) {
-    const auto resolved_device = find_device_for_hint(device_hint);
-    if (!resolved_device) {
-      return std::nullopt;
-    }
-
-    FramegenEdidSupportResult result;
-    result.device_id = resolved_device->m_device_id;
-    if (!resolved_device->m_friendly_name.empty()) {
-      result.device_label = resolved_device->m_friendly_name;
-    } else if (!resolved_device->m_display_name.empty()) {
-      result.device_label = resolved_device->m_display_name;
-    } else {
-      result.device_label = resolved_device->m_device_id;
-    }
-
-    const auto edid_bytes = read_edid_for_device_id(result.device_id);
-    const auto parsed = parse_edid_refresh(edid_bytes);
-    result.edid_present = parsed.present;
-    if (parsed.max_vertical_hz) {
-      result.max_vertical_hz = parsed.max_vertical_hz;
-    }
-    if (parsed.max_timing_hz > 0.0) {
-      result.max_timing_hz = parsed.max_timing_hz;
-    }
-
-    for (int hz : targets_hz) {
-      FramegenEdidTargetSupport target {};
-      target.hz = hz;
-      if (!parsed.present || edid_bytes.empty()) {
-        target.supported = std::nullopt;
-        target.method = "unknown";
-      } else if (parsed.max_vertical_hz && static_cast<double>(*parsed.max_vertical_hz) + kEdidRefreshToleranceHz >= static_cast<double>(hz)) {
-        target.supported = true;
-        target.method = "range";
-      } else if (parsed.max_timing_hz > 0.0 && parsed.max_timing_hz + kEdidRefreshToleranceHz >= static_cast<double>(hz)) {
-        target.supported = true;
-        target.method = "timing";
-      } else if (parsed.max_vertical_hz) {
-        target.supported = false;
-        target.method = "range";
-      } else if (parsed.max_timing_hz > 0.0) {
-        target.supported = false;
-        target.method = "timing";
-      } else {
-        target.supported = std::nullopt;
-        target.method = "unknown";
-      }
-      result.targets.push_back(std::move(target));
-    }
-
-    return result;
-  }
-
   std::optional<display_device::EnumeratedDeviceList> enumerate_devices(
     display_device::DeviceEnumerationDetail detail
   ) {
@@ -1821,26 +1481,6 @@ namespace display_helper_integration {
     } catch (...) {
       return std::nullopt;
     }
-  }
-
-  std::string enumerate_devices_json(display_device::DeviceEnumerationDetail detail) {
-    auto devices = enumerate_devices(detail);
-    if (!devices) {
-      return "[]";
-    }
-    if (detail == display_device::DeviceEnumerationDetail::Minimal) {
-      devices->erase(
-        std::remove_if(
-          devices->begin(),
-          devices->end(),
-          [](const display_device::EnumeratedDevice &device) {
-            return !device.m_info.has_value();
-          }
-        ),
-        devices->end()
-      );
-    }
-    return display_device::toJson(*devices);
   }
 
 }  // namespace display_helper_integration

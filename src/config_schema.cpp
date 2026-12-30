@@ -222,16 +222,12 @@ namespace config_schema {
       {.name = "dd_refresh_rate_option", .type = "enum", .group = "display_device", .effect = next_stream, .values = {"disabled", "auto", "manual"}, .default_value = "auto"},
       {.name = "dd_manual_refresh_rate", .type = "string", .group = "display_device", .effect = next_stream, .default_value = ""},
       {.name = "dd_hdr_option", .type = "enum", .group = "display_device", .effect = next_stream, .values = {"disabled", "auto"}, .default_value = "auto"},
-      {.name = "dd_config_revert_delay", .type = "int", .group = "display_device", .effect = next_stream, .min = 0, .default_value = 60000},
       {.name = "dd_config_revert_on_disconnect", .type = "bool", .group = "display_device", .effect = next_stream, .default_value = true},
       // Caracal Color's host half. Gates both the SDR reference-white pin and
       // the POST /color-profile/apply endpoint; the client has its own toggle
       // and both must be on, the same shape as clipboard_sync.
       {.name = "caracal_color", .type = "bool", .group = "display_device", .effect = next_stream, .default_value = true},
       {.name = "dd_mode_remapping", .type = "json", .group = "display_device", .effect = next_stream, .default_value = nlohmann::json {{"mixed", nlohmann::json::array()}, {"resolution_only", nlohmann::json::array()}, {"refresh_rate_only", nlohmann::json::array()}}},
-      {.name = "dd_wa_hdr_toggle_delay", .type = "int", .group = "display_device", .effect = next_stream, .min = 0, .max = 3000, .default_value = 0},
-      {.name = "dd_wa_dummy_plug_hdr10", .type = "bool", .group = "display_device", .effect = next_stream, .default_value = false},
-      {.name = "dd_always_restore_from_golden", .type = "bool", .group = "display_device", .effect = next_stream, .default_value = false},
       // Modelled as an enum rather than an int because apply_config accepts only this
       // ladder and logs-and-ignores anything else. An int range would let a client write
       // 137 and see it silently discarded.
@@ -278,9 +274,7 @@ namespace config_schema {
       {.name = "audio_sink", .type = "string", .group = "audio", .effect = next_stream, .default_value = ""},
       {.name = "virtual_sink", .type = "string", .group = "audio", .effect = next_stream, .default_value = ""},
       {.name = "stream_audio", .type = "bool", .group = "audio", .effect = next_stream, .default_value = true},
-    {.name = "mic_passthrough", .type = "bool", .group = "audio", .effect = next_stream, .default_value = true},
-
-      // web ui legacy
+      {.name = "mic_passthrough", .type = "bool", .group = "audio", .effect = next_stream, .default_value = true},
 
       // stream
       {.name = "ping_timeout", .type = "int", .group = "stream", .effect = next_stream, .min = -1, .default_value = 10000},
@@ -298,8 +292,6 @@ namespace config_schema {
       {.name = "ds4_back_as_touchpad_click", .type = "bool", .group = "input", .effect = next_stream, .default_value = true},
       {.name = "motion_as_ds4", .type = "bool", .group = "input", .effect = next_stream, .default_value = true},
       {.name = "touchpad_as_ds4", .type = "bool", .group = "input", .effect = next_stream, .default_value = true},
-      // ds5_inputtino_randomize_mac is deliberately absent: inputtino is the Linux
-      // gamepad backend. Windows emulates pads through ViGEm, which never reads it.
       {.name = "mouse", .type = "bool", .group = "input", .effect = live, .default_value = true},
       {.name = "cursor_sync", .type = "bool", .group = "input", .effect = next_stream, .default_value = true},
       // Caracal Clipboard. next_stream, not live: sharing begins by taking a

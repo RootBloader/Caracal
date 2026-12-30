@@ -22,9 +22,8 @@ namespace caracal_ui {
    * @brief Starts the runtime and the UI thread.
    *
    * The hostfxr work happens on the caller's thread so a broken publish is
-   * reported synchronously and the caller can fall back to the basic tray. The
-   * UI thread then waits for a shell, applies the tray DACL fix, and hands
-   * control to managed code for the life of the UI.
+   * reported synchronously. The UI thread then waits for a shell, applies the
+   * tray DACL fix, and hands control to managed code for the life of the UI.
    *
    * @param api The function table handed to managed code. Null means the
    *        host's own in-process bridge, which is what the streaming host
@@ -32,13 +31,12 @@ namespace caracal_ui {
    *        trips to the host over a named pipe, so the same managed entry
    *        point drives a host running in another session.
    *
-   * @return true when the UI thread was started. false means the host should
-   *         fall back to the C++ tray; it never means the host should stop.
+   * @return true when the UI thread was started. false never means the host
+   *         should stop.
    *
    * @note A true return only means the runtime loaded and the thread exists.
    *       Everything that can still go wrong happens after that, on the UI
-   *       thread, so the fallback tray for those failures is started from in
-   *       here rather than by the caller.
+   *       thread, and is logged from there.
    */
   bool start(const caracal_host_api_t *api = nullptr);
 
@@ -65,8 +63,8 @@ namespace caracal_ui {
    * @brief The managed UI reporting that it is up and has a tray icon.
    *
    * Called from the bridge's ui_ready. Until this arrives the host has no
-   * visible presence, so it is also what stops the watchdog handing the tray
-   * to the C++ fallback.
+   * visible presence, so it is also what stops the watchdog reporting a
+   * failed start.
    */
   void notify_ui_ready();
 
@@ -80,8 +78,8 @@ namespace caracal_ui {
   void stop();
 
   /**
-   * @brief Whether start() brought the UI up. Used to decide whether the
-   *        fallback tray is needed and whether stop() has work to do.
+   * @brief Whether start() brought the UI up. Used to decide whether
+   *        stop() has work to do.
    */
   bool running();
 }  // namespace caracal_ui

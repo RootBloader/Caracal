@@ -13,13 +13,6 @@ set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} -Wl,--stri
 # gcc complains about misleading indentation in some mingw includes
 list(APPEND SUNSHINE_COMPILE_OPTIONS -Wno-misleading-indentation)
 
-# Disable warnings for Windows ARM64
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64")
-    list(APPEND SUNSHINE_COMPILE_OPTIONS -Wno-dll-attribute-on-redeclaration)  # Boost
-    list(APPEND SUNSHINE_COMPILE_OPTIONS -Wno-unknown-warning-option)  # ViGEmClient
-    list(APPEND SUNSHINE_COMPILE_OPTIONS -Wno-unused-variable)  # Boost
-endif()
-
 # see gcc bug 98723. Simple-Web-Server's server_http.hpp, which nvhttp.h and
 # httpcommon.cpp include, switches its path matching to boost::regex on this.
 add_definitions(-DUSE_BOOST_REGEX)
@@ -33,7 +26,7 @@ link_directories(${CURL_STATIC_LIBRARY_DIRS})
 add_definitions(-DMINIUPNP_STATICLIB)
 
 # extra tools/binaries for audio/display devices
-add_subdirectory(tools)  # todo - this is temporary, only tools for Windows are needed, for now
+add_subdirectory(tools)
 
 # nvidia
 include_directories(SYSTEM "${CMAKE_SOURCE_DIR}/third-party/nvapi")
@@ -99,15 +92,10 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_helper_request_helpers.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_helper_integration.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_helper_integration.cpp"
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/display_helper_session_deferral.h"
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/display_helper_session_deferral.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display_cleanup.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display_cleanup.cpp"
         ${SUNSHINE_WINDOWS_VDISPLAY_SOURCES}
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/display_helper_watchdog.h"
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/display_helper_watchdog.cpp"
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/playnite_integration.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/clipboard.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/clipboard.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/clipboard_formats.h"
@@ -119,7 +107,6 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/windows/foreground_app.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/game_activity.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/game_activity.cpp"
-        "${CMAKE_SOURCE_DIR}/tools/playnite_launcher/focus_utils.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/input.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_base.cpp"

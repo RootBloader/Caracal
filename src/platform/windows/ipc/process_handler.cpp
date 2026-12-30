@@ -199,6 +199,22 @@ bool ProcessHandler::start(
     }
   }
 
+  // Inherits our token and environment.
+  const auto launch_as_self = [&]() {
+    return CreateProcessW(
+      nullptr,
+      (LPWSTR) cmd_line.c_str(),
+      nullptr,
+      nullptr,
+      FALSE,
+      creation_flags,
+      nullptr,
+      working_dir.empty() ? nullptr : working_dir.c_str(),
+      (LPSTARTUPINFOW) &si,
+      &pi_
+    );
+  };
+
   BOOL ret = FALSE;
 
   if (platf::is_running_as_system()) {
@@ -239,40 +255,13 @@ bool ProcessHandler::start(
 
       // Prefer launching into the active console session so display APIs (e.g., SetDisplayConfig)
       // have a better chance of working while Sunshine runs as a service.
-      if (start_as_system_in_active_console_session(cmd_line, working_dir, creation_flags, si, pi_)) {
-        ret = TRUE;
-      } else {
-        ret = CreateProcessW(
-          nullptr,
-          (LPWSTR) cmd_line.c_str(),
-          nullptr,
-          nullptr,
-          FALSE,
-          creation_flags,
-          nullptr,
-          working_dir.empty() ? nullptr : working_dir.c_str(),
-          (LPSTARTUPINFOW) &si,
-          &pi_
-        );
-      }
+      ret = start_as_system_in_active_console_session(cmd_line, working_dir, creation_flags, si, pi_) ? TRUE : launch_as_self();
     } else {
       BOOST_LOG(error) << "Failed to retrieve user token while launching: " << platf::to_utf8(application_path);
       return false;
     }
   } else {
-    // Non-SYSTEM: inherit our environment but still supply a sensible working directory
-    ret = CreateProcessW(
-      nullptr,
-      (LPWSTR) cmd_line.c_str(),
-      nullptr,
-      nullptr,
-      FALSE,
-      creation_flags,
-      nullptr,
-      working_dir.empty() ? nullptr : working_dir.c_str(),
-      (LPSTARTUPINFOW) &si,
-      &pi_
-    );
+    ret = launch_as_self();
   }
 
   if (ret && use_job_ && job_) {

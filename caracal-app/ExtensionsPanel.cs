@@ -2,22 +2,17 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Caracal.App.Config;
+using static Caracal.App.PageParts;
 
 namespace Caracal.App;
 
 /// <summary>
 /// Builds the Extensions section: one row per optional host component
 /// (vigembus, steam_audio, virtual_display) from `Caracal --extensions
-/// status`. Row and card chrome mirrors SettingsForm's so the section reads
-/// as part of the same page, not a bolted-on second UI.
+/// status`.
 /// </summary>
 public sealed class ExtensionsPanel(ExtensionsSession session, Action<string> install)
 {
-    private static T Res<T>(string key)
-    {
-        return (T)Application.Current.Resources[key];
-    }
-
     public UIElement Build()
     {
         var root = new StackPanel();
@@ -25,7 +20,7 @@ public sealed class ExtensionsPanel(ExtensionsSession session, Action<string> in
 
         if (session.LoadError is { } error)
         {
-            root.Children.Add(Card([ErrorRow(error)]));
+            root.Children.Add(Card([ErrorRow("Couldn't read extension status.", error)]));
             return root;
         }
 
@@ -186,25 +181,6 @@ public sealed class ExtensionsPanel(ExtensionsSession session, Action<string> in
             : Pill("not installed", Color.FromArgb(0x14, 0, 0, 0), Color.FromRgb(0x6E, 0x6E, 0x73));
     }
 
-    private UIElement ErrorRow(string message)
-    {
-        var panel = new StackPanel { Margin = new Thickness(12, 7, 12, 7) };
-        panel.Children.Add(new TextBlock
-        {
-            Text = "Couldn't read extension status.",
-            Style = Res<Style>("FactLabelText"),
-        });
-        panel.Children.Add(new TextBlock
-        {
-            Text = message,
-            FontSize = 9,
-            Foreground = Res<SolidColorBrush>("RedBrush"),
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 2, 0, 0),
-        });
-        return panel;
-    }
-
     private UIElement LoadingRow()
     {
         return new TextBlock
@@ -212,65 +188,6 @@ public sealed class ExtensionsPanel(ExtensionsSession session, Action<string> in
             Text = "Reading extension status...",
             Style = Res<Style>("RowDescText"),
             Margin = new Thickness(12, 7, 12, 7),
-        };
-    }
-
-    // ---- Small pieces, matching SettingsForm's ------------------------------
-
-    private static UIElement SectionHeader(string title)
-    {
-        return new TextBlock
-        {
-            Text = title.ToUpperInvariant(),
-            Style = Res<Style>("SectionHeaderText"),
-            Margin = new Thickness(3, 12, 3, 4),
-        };
-    }
-
-    private static UIElement Card(IEnumerable<UIElement> rows)
-    {
-        var stack = new StackPanel();
-        bool first = true;
-        foreach (var row in rows)
-        {
-            if (!first)
-            {
-                stack.Children.Add(new Border
-                {
-                    Height = 1,
-                    Background = Res<SolidColorBrush>("HairlineBrush"),
-                    Margin = new Thickness(12, 0, 0, 0),
-                });
-            }
-            first = false;
-            stack.Children.Add(row);
-        }
-        return new Border
-        {
-            Background = Res<SolidColorBrush>("CardBrush"),
-            CornerRadius = new CornerRadius(10),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x1A, 0, 0, 0)),
-            BorderThickness = new Thickness(1),
-            Child = stack,
-        };
-    }
-
-    private static Border Pill(string text, Color background, Color foreground)
-    {
-        return new Border
-        {
-            Background = new SolidColorBrush(background),
-            CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(4, 1, 4, 1),
-            Margin = new Thickness(5, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock
-            {
-                Text = text,
-                FontSize = 8.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(foreground),
-            },
         };
     }
 }

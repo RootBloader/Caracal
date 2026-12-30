@@ -1,5 +1,5 @@
 /**
- * @file tests/integration/test_config_parity.cpp
+ * @file tests/unit/test_config_parity.cpp
  * @brief Parity checks across the seams where Caracal was grafted onto Sunshine.
  *
  * Caracal is a Sunshine fork carrying a lifted Vibeshine display stack, so several
@@ -9,16 +9,11 @@
  *  - config::apply_config parses a key set; config_schema serves the one a paired
  *    client may write. A key in the first and not the second is parsed but
  *    unreachable over the network, because host_config::apply rejects unknown keys.
- * test_config_consistency.cpp covers a different axis: config.cpp against the
- * upstream web UI and docs. That UI is not built or served on Windows, so it says
- * nothing about the surface Caracal actually exposes. This file is that surface.
  *
  * These are source-text checks. They are coarse, but they run without a Windows
  * display attached and they fail on the shape of the mistake rather than its
  * symptom, which is what was missing when each of these last drifted.
  */
-#include "../tests_common.h"
-
 // standard includes
 #include <filesystem>
 #include <format>
@@ -31,7 +26,10 @@
 #include <string_view>
 #include <vector>
 
-class ConfigParityTest: public BaseTest {
+// lib includes
+#include <gtest/gtest.h>
+
+class ConfigParityTest: public ::testing::Test {
 protected:
   /**
    * @brief Read a repository file by its path relative to the source root.
@@ -42,15 +40,13 @@ protected:
    * is the failure mode that let 21 unreachable config keys accumulate, so a source
    * file that cannot be read is a test failure and not a silent zero.
    *
-   * Reads from SUNSHINE_SOURCE_DIR rather than the working directory. The copies
-   * tests/CMakeLists.txt stages next to the test binary are refreshed by
-   * configure_file at CMake configure time, so they go stale as soon as a source
-   * file changes without a reconfigure.
+   * Reads from SUNSHINE_SOURCE_DIR, so it checks the sources as they are now.
    */
   static std::string read_source(const std::string &relative_path) {
     const std::filesystem::path full = std::filesystem::path(SUNSHINE_SOURCE_DIR) / relative_path;
 
-    std::ifstream in(full, std::ios::binary);
+    // Text mode: a Windows checkout has CRLF line endings, and the checks expect LF.
+    std::ifstream in(full);
     if (!in) {
       ADD_FAILURE() << "Could not open " << full.string()
                     << ". Parity checks scan for absence, so an unreadable source file "
@@ -71,7 +67,7 @@ protected:
    * @brief Every config key config::apply_config reads out of the config file.
    *
    * Covers both the `*_f(vars, "name", ...)` helpers and the direct `vars.find("name")`
-   * lookups, which the helper-only pattern in test_config_consistency.cpp misses.
+   * lookups.
    */
   static std::set<std::string> parsed_config_keys() {
     const std::string content = read_source("src/config.cpp");

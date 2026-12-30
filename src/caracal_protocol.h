@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <string_view>
 
 namespace caracal_protocol {
   // 3 adds Universal Clipboard, 4 adds Caracal Crate, 5 adds the paired
@@ -15,6 +14,4 @@ namespace caracal_protocol {
   inline constexpr std::uint16_t CONTROL_PORT = 9413;
   inline constexpr std::uint16_t VIDEO_PORT = 9414;
   inline constexpr std::uint16_t AUDIO_PORT = 9415;
-
-  inline constexpr std::string_view BONJOUR_SERVICE_TYPE = "_caracal._tcp";
 }  // namespace caracal_protocol

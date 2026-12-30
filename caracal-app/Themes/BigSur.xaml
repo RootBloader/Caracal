@@ -14,9 +14,6 @@
     <SolidColorBrush x:Key="HairlineBrush" Color="#14000000"/>
     <!-- rgba(255,255,255,0.72) over the content bg; nothing scrolls behind the titlebar, so a flat translucent fill matches the blended mockup color -->
     <SolidColorBrush x:Key="TitlebarBgBrush" Color="#B8FFFFFF"/>
-    <!-- chip: #1e7a34 on rgba(52,199,89,0.16) -->
-    <SolidColorBrush x:Key="ChipGreenTextBrush" Color="#FF1E7A34"/>
-    <SolidColorBrush x:Key="ChipGreenBgBrush" Color="#2934C759"/>
     <!-- switch track off: rgba(120,120,128,0.28) -->
     <SolidColorBrush x:Key="SwitchOffBrush" Color="#47787880"/>
     <!-- control borders: rgba(0,0,0,0.14) and rgba(0,0,0,0.20) -->
@@ -24,8 +21,7 @@
     <SolidColorBrush x:Key="FieldBorderBrush" Color="#33000000"/>
     <!-- error red, macOS system red -->
     <SolidColorBrush x:Key="RedBrush" Color="#FFFF3B30"/>
-    <!-- warning amber background for banners -->
-    <SolidColorBrush x:Key="BannerBgBrush" Color="#29FEBC2E"/>
+    <!-- warning text -->
     <SolidColorBrush x:Key="BannerTextBrush" Color="#FF7A5B00"/>
 
     <!-- Segoe UI Variable is the Windows stand-in for the mockup's SF Pro stack -->
@@ -38,13 +34,6 @@
     <Style x:Key="WindowTitleText" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
         <Setter Property="FontSize" Value="11"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
-        <Setter Property="Foreground" Value="{StaticResource LabelBrush}"/>
-    </Style>
-
-    <Style x:Key="HeadlineIdleText" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource AppFontDisplay}"/>
-        <Setter Property="FontSize" Value="16"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Foreground" Value="{StaticResource LabelBrush}"/>
     </Style>
@@ -92,13 +81,6 @@
         <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
         <Setter Property="FontSize" Value="9"/>
         <Setter Property="Foreground" Value="{StaticResource Label3Brush}"/>
-    </Style>
-
-    <Style x:Key="ChipText" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
-        <Setter Property="FontSize" Value="9"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
-        <Setter Property="Foreground" Value="{StaticResource ChipGreenTextBrush}"/>
     </Style>
 
     <!-- Primary button: gradient #2b95ff to #0a84ff, radius 9, pressed solid #0060df -->

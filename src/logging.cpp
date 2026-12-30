@@ -40,9 +40,6 @@ bl::sources::severity_logger<int> info {2};  ///< Should be informed about.
 bl::sources::severity_logger<int> warning {3};  ///< Strange events.
 bl::sources::severity_logger<int> error {4};  ///< Recoverable errors.
 bl::sources::severity_logger<int> fatal {5};  ///< Unrecoverable errors.
-#ifdef SUNSHINE_TESTS
-bl::sources::severity_logger<int> tests {10};  ///< Automatic tests output.
-#endif
 
 namespace logging {
   namespace {
@@ -105,11 +102,6 @@ namespace logging {
       case 5:
         log_type = "Fatal: "sv;
         break;
-#ifdef SUNSHINE_TESTS
-      case 10:
-        log_type = "Tests: "sv;
-        break;
-#endif
     };
 
     auto now = std::chrono::system_clock::now();
@@ -143,10 +135,8 @@ namespace logging {
 
       sink = boost::make_shared<text_sink>();
 
-#ifndef SUNSHINE_TESTS
       boost::shared_ptr<std::ostream> stream {&std::cout, boost::null_deleter()};
       sink->locked_backend()->add_stream(stream);
-#endif
 
       sink->locked_backend()->add_stream(open_log());
       sink->set_filter(severity >= min_log_level);
@@ -181,18 +171,6 @@ namespace logging {
     return init_with(min_log_level, [&log_file] {
       return boost::make_shared<std::ofstream>(log_file);
     });
-  }
-
-  void reconfigure_min_log_level(int min_log_level) {
-// Reconfigure external logging subsystems first so their callbacks
-// respect the new level immediately.
-    setup_av_logging(min_log_level);
-    setup_libdisplaydevice_logging(min_log_level);
-
-    // If we have an existing sink, update its filter to the new level.
-    if (sink) {
-      sink->set_filter(severity >= min_log_level);
-    }
   }
 
   void setup_av_logging(int min_log_level) {

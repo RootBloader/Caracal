@@ -667,16 +667,4 @@ namespace video {
     }
     return AVRational {config.framerate, 1};
   }
-
-  /**
-   * @brief Capture frame interval for the requested framerate.
-   * Uses the exact fractional rate when the client provided an X100 value.
-   *
-   * @param config Stream configuration carrying the requested framerate.
-   * @return Duration of a single frame interval in nanoseconds.
-   */
-  inline std::chrono::nanoseconds capture_frame_interval(const config_t &config) {
-    const AVRational fps = framerate_to_rational(config);
-    return std::chrono::nanoseconds {(static_cast<int64_t>(fps.den) * 1'000'000'000LL) / fps.num};
-  }
 }  // namespace video

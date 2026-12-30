@@ -53,7 +53,6 @@ namespace platf::steam_audio {
   struct status_t {
     device_status_t speakers;  ///< The render endpoint.
     device_status_t microphone;  ///< The capture endpoint.
-    std::string driver_dir;  ///< Steam's driver folder, where both are installed from.
     std::string packaged_dir;  ///< Caracal's own copies, used when Steam's are gone.
     std::string error;  ///< Set when the audio endpoints could not be enumerated.
   };

@@ -30,7 +30,6 @@
     <SolidColorBrush x:Key="LogBrush"       Color="#FFF5F5F7"/>  <!-- recessed card -->
     <SolidColorBrush x:Key="TextBrush"      Color="#FF1D1D1F"/>  <!-- LabelBrush -->
     <SolidColorBrush x:Key="DimTextBrush"   Color="#FF6E6E73"/>  <!-- Label2Brush -->
-    <SolidColorBrush x:Key="FaintTextBrush" Color="#FF8A8A8E"/>  <!-- Label3Brush -->
     <SolidColorBrush x:Key="AccentBrush"    Color="#FF0A84FF"/>  <!-- BlueBrush -->
     <SolidColorBrush x:Key="AccentPressBrush" Color="#FF0060DF"/><!-- BluePressBrush -->
     <SolidColorBrush x:Key="TrackBrush"     Color="#FFE5E5EA"/>  <!-- progress track -->

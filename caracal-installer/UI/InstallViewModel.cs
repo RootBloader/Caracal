@@ -126,8 +126,6 @@ public sealed class InstallViewModel : INotifyPropertyChanged
 
     public ObservableCollection<LogLine> Log { get; } = new();
 
-    public bool IsUninstall => _uninstall;
-
     public bool ShowUpdateChoices =>
         Screen == Screen.Ready && !_uninstall && _existing.HasCaracal && !_existing.HasOtherHost;
 

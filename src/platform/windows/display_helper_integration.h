@@ -18,9 +18,6 @@ namespace display_helper_integration {
   // Returns true if the helper accepted the command; false to allow fallback.
   bool apply(const DisplayApplyRequest &request);
 
-  // Returns true if a deferred APPLY request is currently queued.
-  bool has_pending_apply();
-
   // Retry a deferred APPLY request once a user session is available.
   bool apply_pending_if_ready();
 
@@ -29,14 +26,11 @@ namespace display_helper_integration {
 
   // Launch the helper (if needed) and send REVERT.
   // Returns true if the helper accepted the command; false to allow fallback.
-  bool revert(bool prefer_golden_if_current_missing = true);
+  bool revert();
 
   // Attempt to cancel any pending restore/revert requests on a running helper.
   // Returns true if a DISARM command was sent successfully.
   bool disarm_pending_restore();
-
-  // Request the helper to export current OS settings as golden restore snapshot.
-  bool export_golden_restore();
 
   // Request the helper to reset its persistence/state.
   bool reset_persistence();
@@ -49,34 +43,8 @@ namespace display_helper_integration {
     display_device::DeviceEnumerationDetail detail = display_device::DeviceEnumerationDetail::Minimal
   );
 
-  // Enumerate display devices and return JSON payload for API.
-  std::string enumerate_devices_json(
-    display_device::DeviceEnumerationDetail detail = display_device::DeviceEnumerationDetail::Minimal
-  );
-
   // Capture the currently active topology before applying changes.
   std::optional<std::vector<std::vector<std::string>>> capture_current_topology();
-
-  struct FramegenEdidTargetSupport {
-    int hz {0};
-    std::optional<bool> supported;
-    std::string method;
-  };
-
-  struct FramegenEdidSupportResult {
-    std::string device_id;
-    std::string device_label;
-    bool edid_present {false};
-    std::optional<int> max_vertical_hz;
-    std::optional<double> max_timing_hz;
-    std::vector<FramegenEdidTargetSupport> targets;
-  };
-
-  // Read EDID for a specific device and evaluate refresh support for requested targets.
-  std::optional<FramegenEdidSupportResult> framegen_edid_refresh_support(
-    const std::string &device_hint,
-    const std::vector<int> &targets_hz
-  );
 
   // Returns milliseconds since the last successful display-helper APPLY completed.
   // Returns a very large value if no apply has ever been performed.

@@ -37,7 +37,6 @@
 #include "platform/windows/sdr_white_level.h"
 #include "platform/windows/service_main.h"
 #include "platform/windows/virtual_display.h"
-#include "system_tray.h"
 #include "upnp.h"
 #include "video.h"
 
@@ -124,12 +123,6 @@ WINAPI BOOL ConsoleCtrlHandler(DWORD type) {
   }
   return FALSE;
 }
-
-#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-constexpr bool tray_is_enabled = true;  ///< Compile-time flag indicating tray support is enabled.
-#else
-constexpr bool tray_is_enabled = false;
-#endif
 
 /**
  * @brief Block the main thread until Caracal is asked to exit.
@@ -439,10 +432,6 @@ int main(int argc, char *argv[]) {
 
     // Break out of the main loop
     shutdown_event->raise(true);
-
-    if (tray_is_enabled) {
-      system_tray::end_tray();
-    }
   });
 
   on_signal(SIGTERM, [&force_shutdown, shutdown_event]() {
@@ -457,10 +446,6 @@ int main(int argc, char *argv[]) {
 
     // Break out of the main loop
     shutdown_event->raise(true);
-
-    if (tray_is_enabled) {
-      system_tray::end_tray();
-    }
   });
 
   // Terminate gracefully on Windows when console window is closed
@@ -509,10 +494,7 @@ int main(int argc, char *argv[]) {
     BOOST_LOG(warning) << "No gamepad input is available"sv;
   }
 
-  // Caracal's visible presence on this machine is always available when this
-  // build includes tray support.
-  //
-  // On Windows that presence is the settings window loaded from Caracal.dll,
+  // Caracal's visible presence is the settings window loaded from Caracal.dll,
   // and it does NOT run on a thread this process owns. It cannot: a service
   // spawns this host into the console session because that is the only desktop
   // capture can read, and Windows session isolation means a window created here
@@ -521,10 +503,7 @@ int main(int argc, char *argv[]) {
   //
   // So the host serves its bridge over a named pipe and starts `--ui` in
   // whichever sessions have a user in them. Same binary, same managed
-  // assembly, same function table; only the transport differs. The C++ tray
-  // stays as the fallback for a host that cannot serve the pipe at all,
-  // because the alternative is no icon, no window and no way to quit but Task
-  // Manager.
+  // assembly, same function table; only the transport differs.
   //
   // This runs before the encoder probe, and that ordering is the whole point.
   // The probe takes seconds -- it builds and tears down an encoder for every
@@ -534,47 +513,42 @@ int main(int argc, char *argv[]) {
   // reporting that no host was listening. Nothing here depends on the probe,
   // on http::init, or on mDNS, so the bridge can open as soon as config and
   // state are loaded and the window can attach immediately.
-  if (tray_is_enabled) {
-    // One icon, and it belongs to the settings window. There is no C++ tray to
-    // fall back to any more: two icons meant two Quit commands and two Restart
-    // commands for one product, and the second one outlived whatever justified
-    // it. If the bridge cannot be served the host still streams and still logs
-    // why; it does not grow a second face in the notification area.
-    if (!caracal_ui_ipc::start_server()) {
-      BOOST_LOG(error) << "Caracal UI IPC: could not serve the bridge. The host is streaming without a settings window; stop it with `sc stop CaracalService`."sv;
-    }
-
-    // The clipboard is owned by the satellite, which runs as the logged-in
-    // user. This installs the broker's handlers so a stream asks that process
-    // to observe, and a client's paste asks it to write.
-    platf::clipboard_host::install();
-
-    // Where Crate stages, established now rather than when the first stream
-    // starts.
-    //
-    // This used to be set in stream.cpp as a session began, which made the
-    // startup sweep below a no-op that *looked* implemented: with no root set,
-    // `staging_root()` falls back to `%TEMP%\\caracal-crate`, so the sweep
-    // cleared a directory nothing had ever written to while the real
-    // `config\\crate` sat untouched. Crash leftovers survived until the next
-    // stream rather than the next service start, and the only reason the disk
-    // looked clean was that a stream had run since.
-    //
-    // The root is derived from the executable's own location and depends on
-    // nothing that is parsed later, so there is no reason for it to wait.
-    crate::set_staging_root(platf::appdata().string());
-    // Rich copies' bytes, beside Crate's but not part of it: images and styled
-    // text travel whether or not Crate is on. Cleared here for the same reason
-    // Crate's staging is, and at every session start and stop.
-    clipboard::set_blob_root(clipboard::utf8_from_path(platf::appdata()));
-
-    // Staged transfer files are cleared when a session ends, which covers
-    // every orderly exit and none of the others. Whatever a crash, a kill or a
-    // power cut left behind is dead weight - a transfer id only means anything
-    // inside the session that issued it - so it goes now, and again on a timer
-    // for a host that is left running for weeks.
-    sweep_crate_staging();
+  // The tray icon belongs to the settings window too. If the bridge cannot be
+  // served, the host still streams and logs why.
+  if (!caracal_ui_ipc::start_server()) {
+    BOOST_LOG(error) << "Caracal UI IPC: could not serve the bridge. The host is streaming without a settings window; stop it with `sc stop CaracalService`."sv;
   }
+
+  // The clipboard is owned by the satellite, which runs as the logged-in
+  // user. This installs the broker's handlers so a stream asks that process
+  // to observe, and a client's paste asks it to write.
+  platf::clipboard_host::install();
+
+  // Where Crate stages, established now rather than when the first stream
+  // starts.
+  //
+  // This used to be set in stream.cpp as a session began, which made the
+  // startup sweep below a no-op that *looked* implemented: with no root set,
+  // `staging_root()` falls back to `%TEMP%\\caracal-crate`, so the sweep
+  // cleared a directory nothing had ever written to while the real
+  // `config\\crate` sat untouched. Crash leftovers survived until the next
+  // stream rather than the next service start, and the only reason the disk
+  // looked clean was that a stream had run since.
+  //
+  // The root is derived from the executable's own location and depends on
+  // nothing that is parsed later, so there is no reason for it to wait.
+  crate::set_staging_root(platf::appdata().string());
+  // Rich copies' bytes, beside Crate's but not part of it: images and styled
+  // text travel whether or not Crate is on. Cleared here for the same reason
+  // Crate's staging is, and at every session start and stop.
+  clipboard::set_blob_root(clipboard::utf8_from_path(platf::appdata()));
+
+  // Staged transfer files are cleared when a session ends, which covers
+  // every orderly exit and none of the others. Whatever a crash, a kill or a
+  // power cut left behind is dead weight - a transfer id only means anything
+  // inside the session that issued it - so it goes now, and again on a timer
+  // for a host that is left running for weeks.
+  sweep_crate_staging();
 
   if (video::probe_encoders()) {
     BOOST_LOG(error) << "Video failed to find working encoder"sv;

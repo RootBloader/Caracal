@@ -78,7 +78,6 @@ target_compile_options(sunshine_wgc_capture PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
 
 # Detached helper that applies and reverts Windows display settings via IPC.
 add_executable(sunshine_display_helper
-        display_settings_helper_main.cpp
         display_settings_helper.cpp
         ${CMAKE_SOURCE_DIR}/src/platform/windows/ipc/pipes.cpp
         ${CMAKE_SOURCE_DIR}/src/platform/windows/ipc/misc_utils.cpp

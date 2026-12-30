@@ -178,9 +178,7 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// Restart from the tray, and the only Restart there is: the C++ tray that
-    /// used to carry a second one is gone, along with the second icon it lived
-    /// in. Like Quit, this covers the pair rather than half of it. The host
+    /// Restart from the tray. Like Quit, this covers the pair rather than half of it. The host
     /// restarts itself, and this window reattaches over the bridge on its own,
     /// so there is nothing to tear down or reopen here.
     ///

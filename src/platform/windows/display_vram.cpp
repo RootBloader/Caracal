@@ -1024,8 +1024,6 @@ namespace platf::dxgi {
       return resource_view;
     }
 
-    ::video::color_t *color_p;  ///< Color p.
-
     buf_t subsample_offset;  ///< Subsample offset.
     buf_t color_matrix;  ///< Color matrix.
 

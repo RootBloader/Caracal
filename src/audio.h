@@ -119,21 +119,4 @@ namespace audio {
    * @examples_end
    */
   audio_ctx_ref_t get_audio_ctx_ref();
-
-  /**
-   * @brief Check if the audio sink held by audio context is available.
-   * @returns True if available (and can probably be restored), false otherwise.
-   * @note Useful for delaying the release of audio context shared pointer (which
-   *       tries to restore original sink).
-   *
-   * @examples
-   * audio_ctx_ref_t audio = get_audio_ctx_ref()
-   * if (audio.get()) {
-   *     return is_audio_ctx_sink_available(*audio.get());
-   * }
-   * return false;
-   * @examples_end
-   * @param ctx Native context object used by the operation or callback.
-   */
-  bool is_audio_ctx_sink_available(const audio_ctx_t &ctx);
 }  // namespace audio

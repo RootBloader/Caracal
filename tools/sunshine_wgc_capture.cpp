@@ -802,14 +802,6 @@ public:
   }
 
   /**
-   * @brief Gets the handle to the selected monitor.
-   * @return HMONITOR handle of the selected monitor, or nullptr if none selected.
-   */
-  HMONITOR get_selected_monitor() const {
-    return _selected_monitor;
-  }
-
-  /**
    * @brief Gets the configured capture width.
    * @return Capture width in pixels.
    */
@@ -1146,7 +1138,6 @@ private:
   bool _delivery_stop = false;
   std::mutex _d3d_context_mutex;
   std::array<scratch_texture_t, 3> _scratch_textures;
-  std::atomic<uint64_t> _delivery_backpressure_waits {0};
   std::atomic<uint64_t> _delivery_replaced_frames {0};
   std::atomic<uint64_t> _scratch_dropped_frames {0};
   DXGI_FORMAT _capture_format = DXGI_FORMAT_UNKNOWN;  ///< DXGI format for captured frames

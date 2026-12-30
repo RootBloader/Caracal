@@ -187,15 +187,6 @@ namespace platf::dxgi {
   using safe_mmcss_handle = util::uniq_ptr<std::remove_pointer_t<HANDLE>, mmcss_handle_deleter>;
 
   /**
-   * @brief Check if a process with the specified executable name is running.
-   * @param process_name Executable name (case-insensitive).
-   * @return `true` if at least one matching process exists, else `false`.
-   */
-  bool is_process_running(const std::wstring &process_name);
-
-  // Enumerate PIDs for a given executable name (case-insensitive)
-  std::vector<DWORD> find_process_ids_by_name(const std::wstring &process_name);
-  /**
    * @brief Determine whether the secure (e.g. UAC / logon) desktop is active.
    * @return `true` if the secure desktop is active, else `false`.
    */

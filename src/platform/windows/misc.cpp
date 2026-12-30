@@ -22,8 +22,6 @@
 // prevent clang format from "optimizing" the header include order
 // clang-format off
 #include <dwmapi.h>
-#include <dxgi.h>
-#include <dxgi1_2.h>
 #include <iphlpapi.h>
 #include <iterator>
 #include <timeapi.h>
@@ -34,7 +32,6 @@
 #include <wlanapi.h>
 #include <WS2tcpip.h>
 #include <WtsApi32.h>
-#include <wrl/client.h>
 #include <sddl.h>
 // clang-format on
 
@@ -520,50 +517,6 @@ namespace platf {
     return locked;
   }
 
-  std::vector<gpu_info_t> enumerate_gpus() {
-    std::vector<gpu_info_t> result;
-
-    Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
-    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf())))) {
-      return result;
-    }
-
-    for (UINT index = 0;; ++index) {
-      Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
-      if (factory->EnumAdapters1(index, adapter.GetAddressOf()) == DXGI_ERROR_NOT_FOUND) {
-        break;
-      }
-
-      DXGI_ADAPTER_DESC1 desc {};
-      if (FAILED(adapter->GetDesc1(&desc))) {
-        continue;
-      }
-
-      if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) {
-        continue;
-      }
-
-      gpu_info_t info {};
-      info.description = to_utf8(desc.Description);
-      info.vendor_id = desc.VendorId;
-      info.device_id = desc.DeviceId;
-      info.dedicated_video_memory = desc.DedicatedVideoMemory;
-      result.emplace_back(std::move(info));
-    }
-
-    return result;
-  }
-
-  bool has_nvidia_gpu() {
-    constexpr std::uint32_t NVIDIA_VENDOR_ID = 0x10DE;
-    for (const auto &gpu : enumerate_gpus()) {
-      if (gpu.vendor_id == NVIDIA_VENDOR_ID) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   windows_version_info_t query_windows_version() {
     windows_version_info_t info {};
 
@@ -603,9 +556,6 @@ namespace platf {
         return to_utf8(std::wstring(buffer.begin(), buffer.end()));
       };
 
-      info.display_version = read_string(L"DisplayVersion");
-      info.release_id = read_string(L"ReleaseId");
-      info.product_name = read_string(L"ProductName");
       info.current_build = read_string(L"CurrentBuild");
       if (info.current_build.empty()) {
         info.current_build = read_string(L"CurrentBuildNumber");
@@ -624,8 +574,6 @@ namespace platf {
     RTL_OSVERSIONINFOW version_info {};
     version_info.dwOSVersionInfoSize = sizeof(version_info);
     if (NT_SUCCESS(RtlGetVersion(&version_info))) {
-      info.major_version = version_info.dwMajorVersion;
-      info.minor_version = version_info.dwMinorVersion;
       if (!info.build_number) {
         info.build_number = version_info.dwBuildNumber;
       }

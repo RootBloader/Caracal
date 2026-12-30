@@ -11,7 +11,7 @@ namespace Caracal.App.Tray;
 /// package. NotifyIcon's native message-only window rides the same Win32
 /// message loop the WPF Dispatcher already pumps on this thread, so no
 /// System.Windows.Forms.Application.Run() is needed. It also re-registers the
-/// icon when Explorer restarts, which the host's own C++ tray did not.
+/// icon when Explorer restarts.
 ///
 /// Both mouse buttons open the popover. Windows expects a menu on right click
 /// and this app's idiom is a popover, so the popover is the menu; a user of

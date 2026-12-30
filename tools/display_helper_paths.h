@@ -225,20 +225,14 @@ namespace display_helper_paths {
   }
 
   struct SnapshotPaths {
-    std::filesystem::path golden;
-    std::filesystem::path golden_status;
     std::filesystem::path session_current;
     std::filesystem::path session_previous;
-    std::filesystem::path caracal_state;
   };
 
   inline SnapshotPaths make_snapshot_paths(const std::filesystem::path &root) {
     return SnapshotPaths {
-      .golden = root / L"display_golden_restore.json",
-      .golden_status = root / L"display_golden_restore_status.json",
       .session_current = root / L"display_session_current.json",
       .session_previous = root / L"display_session_previous.json",
-      .caracal_state = root / L"caracal_state.json",
     };
   }
 

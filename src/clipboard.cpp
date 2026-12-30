@@ -246,6 +246,84 @@ namespace clipboard {
       return ready;
     }
 
+    /// A new item with the waiters it answers and what they are told.
+    struct published_t {
+      poll_answer_t answer;
+      std::vector<waiter_t> ready;
+    };
+
+    /**
+     * @brief Give an item the next sequence number and make it the newest one.
+     */
+    published_t publish_locked(origin_e origin, item_t item) {
+      ++sequence;
+      item.id = (origin == origin_e::host ? "h" : "c") + std::to_string(sequence);
+      item.origin = origin;
+      item.sequence = sequence;
+      latest = std::move(item);
+      return {answer_from_latest_locked(), take_satisfied_locked()};
+    }
+
+    /**
+     * @brief Publish an item copied on the host.
+     * @return Nothing when no session is streaming.
+     */
+    std::optional<published_t> publish_host(item_t item) {
+      std::lock_guard lock {mutex};
+      if (!active) {
+        return std::nullopt;
+      }
+      return publish_locked(origin_e::host, std::move(item));
+    }
+
+    /**
+     * @brief Answer the waiters a new item satisfied. Call without the lock held.
+     */
+    void deliver(const published_t &published) {
+      for (const auto &waiter : published.ready) {
+        waiter.deliver(published.answer);
+      }
+    }
+
+    /**
+     * @brief Publish what the client uploaded, once Windows has or hasn't taken it.
+     *
+     * When Windows would not take it, no sequence is spent and no item is
+     * published, so the client's own copy stays the newest thing it knows about
+     * and a paste keeps waiting rather than falling back to whatever the desktop
+     * still holds.
+     *
+     * @param item Item the client uploaded.
+     * @param byte_count Payload size, for the log.
+     * @param applied Whether it reached the Windows clipboard.
+     * @param complete Receives the answer to the upload.
+     */
+    void finish_upload(item_t item, std::uint64_t byte_count, bool applied, const std::function<void(upload_answer_t)> &complete) {
+      const auto kind = item.kind;
+      published_t published;
+      upload_answer_t reply;
+      {
+        std::lock_guard lock {mutex};
+        reply.accepted = active;
+        if (active && applied) {
+          published = publish_locked(origin_e::client, std::move(item));
+          reply.applied = true;
+          reply.sequence = sequence;
+          reply.id = latest->id;
+        }
+      }
+
+      if (reply.applied) {
+        BOOST_LOG(kind == KIND_TEXT ? debug : info) << "Clipboard client to host: "sv << kind << ", "sv << byte_count
+                        << " bytes, sequence "sv << reply.sequence << ", applied"sv;
+      } else {
+        BOOST_LOG(warning) << "Clipboard client to host: "sv << kind << ", "sv << byte_count
+                           << " bytes, not applied"sv;
+      }
+      deliver(published);
+      complete(std::move(reply));
+    }
+
     /**
      * @brief Expire waiters whose poll window has closed.
      *
@@ -572,124 +650,70 @@ namespace clipboard {
   }
 
   void publish_host_text(std::string utf8) {
-    std::vector<waiter_t> ready;
-    poll_answer_t answer;
-    {
-      std::lock_guard lock {mutex};
-      if (!active) {
-        return;
-      }
-      ++sequence;
-      item_t item;
-      item.id = "h" + std::to_string(sequence);
-      item.origin = origin_e::host;
-      item.sequence = sequence;
-      item.kind = std::string {KIND_TEXT};
-      item.text = std::move(utf8);
-      latest = std::move(item);
-      answer = answer_from_latest_locked();
-      ready = take_satisfied_locked();
+    item_t item;
+    item.kind = std::string {KIND_TEXT};
+    item.text = std::move(utf8);
+    const auto published = publish_host(std::move(item));
+    if (!published) {
+      return;
     }
 
-    BOOST_LOG(debug) << "Clipboard host to client: text, "sv << answer.item.text.size()
-                     << " bytes, sequence "sv << answer.sequence;
-    for (auto &waiter : ready) {
-      waiter.deliver(answer);
-    }
+    BOOST_LOG(debug) << "Clipboard host to client: text, "sv << published->answer.item.text.size()
+                     << " bytes, sequence "sv << published->answer.sequence;
+    deliver(*published);
   }
 
   void publish_host_folder(std::string set_id, std::string name, std::uint64_t size,
                            std::vector<crate::entry_t> entries, std::uint64_t skipped) {
-    std::vector<waiter_t> ready;
-    poll_answer_t answer;
-    std::size_t count = entries.size();
-    {
-      std::lock_guard lock {mutex};
-      if (!active) {
-        return;
-      }
-      ++sequence;
-      item_t item;
-      item.id = "h" + std::to_string(sequence);
-      item.origin = origin_e::host;
-      item.sequence = sequence;
-      item.kind = std::string {KIND_FILE};
-      item.crate_id = std::move(set_id);
-      item.name = std::move(name);
-      item.size = size;
-      item.entries = std::move(entries);
-      item.skipped = skipped;
-      latest = std::move(item);
-      answer = answer_from_latest_locked();
-      ready = take_satisfied_locked();
+    item_t item;
+    item.kind = std::string {KIND_FILE};
+    item.crate_id = std::move(set_id);
+    item.name = std::move(name);
+    item.size = size;
+    item.entries = std::move(entries);
+    item.skipped = skipped;
+    const auto published = publish_host(std::move(item));
+    if (!published) {
+      return;
     }
 
-    BOOST_LOG(info) << "Clipboard host to client: folder, "sv << count
-                    << " entr(ies), "sv << answer.item.size << " bytes, sequence "sv
-                    << answer.item.sequence;
-    for (auto &waiter : ready) {
-      waiter.deliver(answer);
-    }
+    BOOST_LOG(info) << "Clipboard host to client: folder, "sv << published->answer.item.entries.size()
+                    << " entr(ies), "sv << size << " bytes, sequence "sv << published->answer.sequence;
+    deliver(*published);
   }
 
   void publish_host_refusal(std::string reason) {
-    std::vector<waiter_t> ready;
-    poll_answer_t answer;
-    {
-      std::lock_guard lock {mutex};
-      if (!active) {
-        return;
-      }
-      ++sequence;
-      item_t item;
-      item.id = "h" + std::to_string(sequence);
-      item.origin = origin_e::host;
-      item.sequence = sequence;
-      item.kind = std::string {KIND_REFUSED};
-      // The reason travels in the text field, which is what every client
-      // already decodes. `size` stays zero: there is no payload to count, and a
-      // client that checked one against the other would throw the explanation
-      // away for disagreeing with a byte count it never had.
-      item.text = std::move(reason);
-      latest = std::move(item);
-      answer = answer_from_latest_locked();
-      ready = take_satisfied_locked();
+    item_t item;
+    item.kind = std::string {KIND_REFUSED};
+    // The reason travels in the text field, which is what every client
+    // already decodes. `size` stays zero: there is no payload to count, and a
+    // client that checked one against the other would throw the explanation
+    // away for disagreeing with a byte count it never had.
+    item.text = std::move(reason);
+    const auto published = publish_host(std::move(item));
+    if (!published) {
+      return;
     }
 
     BOOST_LOG(info) << "Clipboard host to client: refused, sequence "sv
-                    << answer.item.sequence << ": "sv << answer.item.text;
-    for (auto &waiter : ready) {
-      waiter.deliver(answer);
-    }
+                    << published->answer.sequence << ": "sv << published->answer.item.text;
+    deliver(*published);
   }
 
   void publish_host_file(std::string crate_id, std::string name, std::uint64_t size) {
-    std::vector<waiter_t> ready;
-    poll_answer_t answer;
-    {
-      std::lock_guard lock {mutex};
-      if (!active) {
-        return;
-      }
-      ++sequence;
-      item_t item;
-      item.id = "h" + std::to_string(sequence);
-      item.origin = origin_e::host;
-      item.sequence = sequence;
-      item.kind = std::string {KIND_FILE};
-      item.crate_id = std::move(crate_id);
-      item.name = std::move(name);
-      item.size = size;
-      latest = std::move(item);
-      answer = answer_from_latest_locked();
-      ready = take_satisfied_locked();
+    item_t item;
+    item.kind = std::string {KIND_FILE};
+    item.crate_id = std::move(crate_id);
+    item.name = std::move(name);
+    item.size = size;
+    const auto published = publish_host(std::move(item));
+    if (!published) {
+      return;
     }
 
-    BOOST_LOG(info) << "Clipboard host to client: file, "sv << answer.item.size
-                    << " bytes, sequence "sv << answer.sequence;
-    for (auto &waiter : ready) {
-      waiter.deliver(answer);
-    }
+    BOOST_LOG(info) << "Clipboard host to client: file, "sv << size
+                    << " bytes, sequence "sv << published->answer.sequence;
+    deliver(*published);
   }
 
   void wait_for_item(std::uint64_t after, std::chrono::milliseconds timeout, std::function<void(poll_answer_t)> deliver) {
@@ -718,12 +742,7 @@ namespace clipboard {
     apply_fn apply;
     {
       std::lock_guard lock {mutex};
-      if (!active) {
-        // Answered outside the lock below.
-        apply = nullptr;
-      } else {
-        apply = apply_handler;
-      }
+      apply = active ? apply_handler : nullptr;
     }
 
     if (!apply) {
@@ -731,52 +750,12 @@ namespace clipboard {
       return;
     }
 
-    const auto byte_count = utf8.size();
-    auto text = utf8;
-    apply(std::move(utf8), [text = std::move(text), byte_count, complete = std::move(complete)](bool ok) mutable {
-      std::vector<waiter_t> ready;
-      poll_answer_t answer;
-      upload_answer_t reply;
-      {
-        std::lock_guard lock {mutex};
-        if (!active) {
-          reply.accepted = false;
-        } else if (!ok) {
-          // Windows would not take it. No sequence is spent and no item is
-          // published, so the client's own copy stays the newest thing it
-          // knows about and a paste keeps waiting rather than falling back to
-          // whatever the desktop still holds.
-          reply.accepted = true;
-          reply.applied = false;
-        } else {
-          ++sequence;
-          item_t item;
-          item.id = "c" + std::to_string(sequence);
-          item.origin = origin_e::client;
-          item.sequence = sequence;
-          item.kind = std::string {KIND_TEXT};
-          item.text = std::move(text);
-          latest = std::move(item);
-          reply.accepted = true;
-          reply.applied = true;
-          reply.sequence = sequence;
-          reply.id = latest->id;
-          answer = answer_from_latest_locked();
-          ready = take_satisfied_locked();
-        }
-      }
-
-      if (reply.applied) {
-        BOOST_LOG(debug) << "Clipboard client to host: text, "sv << byte_count
-                         << " bytes, sequence "sv << reply.sequence << ", applied"sv;
-      } else {
-        BOOST_LOG(warning) << "Clipboard client to host: text, "sv << byte_count
-                           << " bytes, not applied"sv;
-      }
-      for (auto &waiter : ready) {
-        waiter.deliver(answer);
-      }
-      complete(std::move(reply));
+    item_t item;
+    item.kind = std::string {KIND_TEXT};
+    item.text = utf8;
+    apply(std::move(utf8), [item = std::move(item), complete = std::move(complete)](bool ok) mutable {
+      const auto byte_count = item.text.size();
+      finish_upload(std::move(item), byte_count, ok, complete);
     });
   }
 
@@ -792,83 +771,31 @@ namespace clipboard {
       return;
     }
 
-    apply(std::move(transfer_id), name, size, [name, size, complete = std::move(complete)](bool ok) mutable {
-      std::vector<waiter_t> ready;
-      poll_answer_t answer;
-      upload_answer_t reply;
-      {
-        std::lock_guard lock {mutex};
-        if (!active) {
-          reply.accepted = false;
-        } else if (!ok) {
-          // Windows would not take it. No sequence is spent, so the client's
-          // own copy stays the newest thing it knows about.
-          reply.accepted = true;
-          reply.applied = false;
-        } else {
-          ++sequence;
-          item_t item;
-          item.id = "c" + std::to_string(sequence);
-          item.origin = origin_e::client;
-          item.sequence = sequence;
-          item.kind = std::string {KIND_FILE};
-          item.name = name;
-          item.size = size;
-          latest = std::move(item);
-          reply.accepted = true;
-          reply.applied = true;
-          reply.sequence = sequence;
-          reply.id = latest->id;
-          answer = answer_from_latest_locked();
-          ready = take_satisfied_locked();
-        }
-      }
-
-      if (reply.applied) {
-        BOOST_LOG(info) << "Clipboard client to host: file, "sv << size
-                        << " bytes, sequence "sv << reply.sequence << ", applied"sv;
-      } else {
-        BOOST_LOG(warning) << "Clipboard client to host: file, "sv << size
-                           << " bytes, not applied"sv;
-      }
-      for (auto &waiter : ready) {
-        waiter.deliver(answer);
-      }
-      complete(std::move(reply));
+    item_t item;
+    item.kind = std::string {KIND_FILE};
+    item.name = name;
+    item.size = size;
+    apply(std::move(transfer_id), std::move(name), size, [item = std::move(item), size, complete = std::move(complete)](bool ok) mutable {
+      finish_upload(std::move(item), size, ok, complete);
     });
   }
 
   void publish_host_rich(std::vector<representation_t> representations) {
-    std::vector<waiter_t> ready;
-    poll_answer_t answer;
-    std::uint64_t total = 0;
+    item_t item;
+    item.kind = std::string {KIND_RICH};
     for (const auto &one : representations) {
-      total += one.size;
+      item.size += one.size;
     }
-    const auto count = representations.size();
-    {
-      std::lock_guard lock {mutex};
-      if (!active) {
-        return;
-      }
-      ++sequence;
-      item_t item;
-      item.id = "h" + std::to_string(sequence);
-      item.origin = origin_e::host;
-      item.sequence = sequence;
-      item.kind = std::string {KIND_RICH};
-      item.size = total;
-      item.representations = std::move(representations);
-      latest = std::move(item);
-      answer = answer_from_latest_locked();
-      ready = take_satisfied_locked();
+    item.representations = std::move(representations);
+    const auto published = publish_host(std::move(item));
+    if (!published) {
+      return;
     }
 
-    BOOST_LOG(info) << "Clipboard host to client: rich, "sv << count << " representation(s), "sv
-                    << total << " bytes, sequence "sv << answer.sequence;
-    for (auto &waiter : ready) {
-      waiter.deliver(answer);
-    }
+    BOOST_LOG(info) << "Clipboard host to client: rich, "sv << published->answer.item.representations.size()
+                    << " representation(s), "sv << published->answer.item.size
+                    << " bytes, sequence "sv << published->answer.sequence;
+    deliver(*published);
   }
 
   void upload_rich(std::vector<representation_t> representations, std::function<void(upload_answer_t)> complete) {
@@ -902,47 +829,12 @@ namespace clipboard {
       return;
     }
 
-    apply(std::move(located), [representations = std::move(representations), total, complete = std::move(complete)](bool ok) mutable {
-      std::vector<waiter_t> ready;
-      poll_answer_t answer;
-      upload_answer_t reply;
-      {
-        std::lock_guard lock {mutex};
-        if (!active) {
-          reply.accepted = false;
-        } else if (!ok) {
-          reply.accepted = true;
-          reply.applied = false;
-        } else {
-          ++sequence;
-          item_t item;
-          item.id = "c" + std::to_string(sequence);
-          item.origin = origin_e::client;
-          item.sequence = sequence;
-          item.kind = std::string {KIND_RICH};
-          item.size = total;
-          item.representations = std::move(representations);
-          latest = std::move(item);
-          reply.accepted = true;
-          reply.applied = true;
-          reply.sequence = sequence;
-          reply.id = latest->id;
-          answer = answer_from_latest_locked();
-          ready = take_satisfied_locked();
-        }
-      }
-
-      if (reply.applied) {
-        BOOST_LOG(info) << "Clipboard client to host: rich, "sv << total
-                        << " bytes, sequence "sv << reply.sequence << ", applied"sv;
-      } else {
-        BOOST_LOG(warning) << "Clipboard client to host: rich, "sv << total
-                           << " bytes, not applied"sv;
-      }
-      for (auto &waiter : ready) {
-        waiter.deliver(answer);
-      }
-      complete(std::move(reply));
+    item_t item;
+    item.kind = std::string {KIND_RICH};
+    item.size = total;
+    item.representations = std::move(representations);
+    apply(std::move(located), [item = std::move(item), total, complete = std::move(complete)](bool ok) mutable {
+      finish_upload(std::move(item), total, ok, complete);
     });
   }
 

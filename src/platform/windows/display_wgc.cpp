@@ -355,24 +355,6 @@ namespace platf::dxgi {
     return capture_e::ok;
   }
 
-  capture_e display_wgc_ipc_vram_t::acquire_next_frame(std::chrono::milliseconds timeout, texture2d_t &src, uint64_t &frame_qpc, bool cursor_visible) {
-    if (!_ipc_session) {
-      return capture_e::error;
-    }
-
-    winrt::com_ptr<ID3D11Texture2D> gpu_tex;
-    auto status = _ipc_session->acquire(effective_wgc_timeout(timeout, _config.framerate), gpu_tex, frame_qpc);
-
-    if (status != capture_e::ok) {
-      return status;
-    }
-
-    gpu_tex.copy_to(&src);
-    _frame_locked = true;
-
-    return capture_e::ok;
-  }
-
   capture_e display_wgc_ipc_vram_t::release_snapshot() {
     if (_ipc_session && _frame_locked) {
       _ipc_session->release();

@@ -8,6 +8,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using Caracal.App.Config;
+using static Caracal.App.PageParts;
 
 namespace Caracal.App;
 
@@ -43,11 +44,6 @@ public sealed partial class PairingSheet
     // line break it was copied with would pass as digits.
     [GeneratedRegex(@"^[0-9]+\z")]
     private static partial Regex DigitsOnly();
-
-    private static T Res<T>(string key)
-    {
-        return (T)Application.Current.Resources[key];
-    }
 
     public PairingSheet(PairingSession session, Func<string, string, Task> submit, Action close)
     {

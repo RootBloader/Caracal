@@ -35,10 +35,6 @@ endif()
 
 add_subdirectory("${SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/third-party/libvirtualdisplay")
 
-if(SUNSHINE_ENABLE_TRAY)
-    add_subdirectory("${CMAKE_SOURCE_DIR}/third-party/tray")
-endif()
-
 # common dependencies
 include("${CMAKE_MODULE_PATH}/dependencies/nlohmann_json.cmake")
 find_package(PkgConfig REQUIRED)

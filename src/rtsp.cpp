@@ -1186,9 +1186,6 @@ namespace rtsp_stream {
     args.try_emplace("x-nv-video[0].clientRefreshRateX100"sv, "0"sv);
 
     stream::config_t config {};
-    config.gen1_framegen_fix = false;
-    config.gen2_framegen_fix = false;
-    config.frame_generation_enabled = false;
 
     std::int64_t configuredBitrateKbps;
     config.audio.flags[audio::config_t::HOST_AUDIO] = session.host_audio;
@@ -1413,14 +1410,6 @@ namespace rtsp_stream {
       respond(sock, session, &option, 503, "Service Unavailable", req->sequenceNumber, {});
       return;
     }
-
-    config.gen1_framegen_fix = session.gen1_framegen_fix;
-    config.gen2_framegen_fix = session.gen2_framegen_fix;
-    config.frame_generation_enabled = session.frame_generation_enabled;
-    config.lossless_scaling_framegen = session.lossless_scaling_framegen;
-    config.frame_generation_provider = session.frame_generation_provider;
-    config.lossless_scaling_target_fps = session.lossless_scaling_target_fps;
-    config.lossless_scaling_rtss_limit = session.lossless_scaling_rtss_limit;
 
     auto stream_session = stream::session::alloc(config, session);
 

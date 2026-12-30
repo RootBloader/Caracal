@@ -27,7 +27,6 @@ The following components are under third-party/ in the source tree:
   2021 Joseph Calderon.
 - Simple-Web-Server - MIT, Copyright (c) 2014-2020 Ole Christian Eidheim.
 - ViGEmClient - MIT, Copyright (c) 2018 Benjamin Hoeglinger-Stelzer.
-- tray - MIT, Copyright (c) 2017 Serge Zaitsev.
 - build-deps - MIT, Copyright (c) 2024 LizardByte. Only its license is in
   the tree, in third-party/licenses/. The FFmpeg build below comes from its
   releases.

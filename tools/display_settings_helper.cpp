@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <map>
 #include <mutex>
@@ -116,6 +117,32 @@ namespace {
     return user;
   }
 
+  /// The account the restore task belongs to: the console session's user, or
+  /// this process's own when nobody is signed in there.
+  std::wstring restore_task_username(DWORD session_id) {
+    if (auto username = query_session_account(session_id); !username.empty()) {
+      return username;
+    }
+
+    DWORD sam_required = 0;
+    if (!GetUserNameExW(NameSamCompatible, nullptr, &sam_required) && GetLastError() == ERROR_MORE_DATA && sam_required > 0) {
+      std::wstring sam_name;
+      sam_name.resize(sam_required);
+      DWORD sam_size = sam_required;
+      if (GetUserNameExW(NameSamCompatible, sam_name.data(), &sam_size)) {
+        sam_name.resize(sam_size);
+        return sam_name;
+      }
+    }
+
+    wchar_t fallback[UNLEN + 1] = {0};
+    DWORD fallback_len = UNLEN + 1;
+    if (GetUserNameW(fallback, &fallback_len) && fallback_len > 0) {
+      return fallback;
+    }
+    return {};
+  }
+
   std::wstring build_restore_task_name(const std::wstring &username) {
     return L"CaracalDisplayRestore";
   }
@@ -163,19 +190,25 @@ namespace {
     broadcast(WM_DISPLAYCHANGE, static_cast<WPARAM>(bpp), res);
   }
 
+  std::optional<std::string> read_file(const std::filesystem::path &path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+      return std::nullopt;
+    }
+    return std::string {std::istreambuf_iterator<char> {file}, {}};
+  }
+
   // Simple framed protocol: [u32 length][u8 type][payload...]
   enum class MsgType : uint8_t {
     Apply = 1,  // payload: JSON SingleDisplayConfiguration
     Revert = 2,  // no payload
     Reset = 3,  // clear persistence (best-effort)
-    ExportGolden = 4,  // no payload; export current settings snapshot as golden restore
     ApplyResult = 6,  // payload: [u8 success][optional message...]
     Disarm = 7,  // cancel any pending restore requests/watchdogs
     SnapshotCurrent = 8,  // snapshot current session state (rotate current->previous) without applying
     RefreshRate = 10,  // payload: [u32 numerator][u32 denominator][UTF-8 device id]
     RefreshRateResult = 11,  // payload: [u8 success]
-    Ping = 0xFE,  // no payload, reply with Pong
-    Stop = 0xFF  // no payload, terminate process
+    Ping = 0xFE  // no payload, reply with Pong
   };
 
   inline void send_framed_content(platf::dxgi::AsyncNamedPipe &pipe, MsgType type, std::span<const uint8_t> payload = {}) {
@@ -707,61 +740,6 @@ namespace {
       return soft_test_display_settings(cfg, std::nullopt);
     }
 
-    std::optional<display_device::ActiveTopology> compute_expected_topology(
-      const display_device::SingleDisplayConfiguration &cfg,
-      const std::optional<display_device::ActiveTopology> &base_topology
-    ) const {
-      if (!ensure_initialized()) {
-        return std::nullopt;
-      }
-      try {
-        auto topo_before = base_topology.value_or(m_dd->getCurrentTopology());
-        if (!m_dd->isTopologyValid(topo_before)) {
-          return std::nullopt;
-        }
-        const auto devices = enumerate_devices(display_device::DeviceEnumerationDetail::Minimal);
-        auto initial = display_device::win_utils::computeInitialState(std::nullopt, topo_before, devices);
-        if (!initial) {
-          return std::nullopt;
-        }
-        const auto [new_topology, device_to_configure, additional_devices] = display_device::win_utils::computeNewTopologyAndMetadata(
-          cfg.m_device_prep,
-          cfg.m_device_id,
-          *initial
-        );
-        return new_topology;
-      } catch (...) {
-        return std::nullopt;
-      }
-    }
-
-    std::optional<display_device::ActiveTopology> compute_expected_topology(const display_device::SingleDisplayConfiguration &cfg) const {
-      return compute_expected_topology(cfg, std::nullopt);
-    }
-
-    bool is_topology_the_same(const display_device::ActiveTopology &a, const display_device::ActiveTopology &b) const {
-      if (!ensure_initialized()) {
-        return false;
-      }
-      try {
-        return m_dd->isTopologyTheSame(a, b);
-      } catch (...) {
-        return false;
-      }
-    }
-
-    // Apply the HDR blank workaround synchronously (call from a background thread)
-    void blank_hdr_states(std::chrono::milliseconds delay) {
-      if (!ensure_initialized()) {
-        return;
-      }
-      try {
-        display_device::win_utils::blankHdrStates(*m_dd, delay);
-      } catch (...) {
-        // ignore errors; best effort
-      }
-    }
-
     // Compute a simple signature string from snapshot for change detection/logging.
     std::string signature(const display_device::DisplaySettingsSnapshot &snap) const {
       // Build a stable textual representation
@@ -823,11 +801,6 @@ namespace {
         s += ";";
       }
       return s;
-    }
-
-    // Convenience: current topology signature for change detection watchers.
-    std::string current_topology_signature() const {
-      return signature(snapshot());
     }
 
     bool write_snapshot_text_atomically(const std::string &out, const std::filesystem::path &path) const {
@@ -1084,84 +1057,13 @@ namespace {
       return write_snapshot_text_atomically(out, path);
     }
 
-    // Save a provided snapshot to file (without validation/filtering).
-    bool save_snapshot_to_file(const display_device::DisplaySettingsSnapshot &snap, const std::filesystem::path &path) const {
-      const auto layout_ids_vec = flatten_topology_device_ids(snap.m_topology);
-      const std::set<std::string> layout_ids(layout_ids_vec.begin(), layout_ids_vec.end());
-      const auto layout_rotations = snapshot_layout_rotations(layout_ids);
-      std::string out;
-      out += "{\n  \"snapshot_version\": " + std::to_string(snapshot_layout_version_latest) + ",\n  \"topology\": [";
-      for (size_t i = 0; i < snap.m_topology.size(); ++i) {
-        const auto &grp = snap.m_topology[i];
-        out += "[";
-        for (size_t j = 0; j < grp.size(); ++j) {
-          out += "\"" + grp[j] + "\"";
-          if (j + 1 < grp.size()) {
-            out += ",";
-          }
-        }
-        out += "]";
-        if (i + 1 < snap.m_topology.size()) {
-          out += ",";
-        }
-      }
-      out += "],\n  \"modes\": {";
-      size_t k = 0;
-      for (const auto &kv : snap.m_modes) {
-        out += "\n    \"" + kv.first + "\": { \"w\": " + std::to_string(kv.second.m_resolution.m_width) + ", \"h\": " + std::to_string(kv.second.m_resolution.m_height) + ", \"num\": " + std::to_string(kv.second.m_refresh_rate.m_numerator) + ", \"den\": " + std::to_string(kv.second.m_refresh_rate.m_denominator) + " }";
-        if (++k < snap.m_modes.size()) {
-          out += ",";
-        }
-      }
-      out += "\n  },\n  \"hdr\": {";
-      k = 0;
-      for (const auto &kh : snap.m_hdr_states) {
-        out += "\n    \"" + kh.first + "\": ";
-        if (!kh.second.has_value()) {
-          out += "null";
-        } else {
-          out += (*kh.second == display_device::HdrState::Enabled) ? "\"on\"" : "\"off\"";
-        }
-        if (++k < snap.m_hdr_states.size()) {
-          out += ",";
-        }
-      }
-      out += "\n  },\n  \"primary\": \"" + snap.m_primary_device + "\",\n  \"origins\": {";
-      k = 0;
-      for (const auto &ko : snap.m_origins) {
-        out += "\n    \"" + ko.first + "\": { \"x\": " + std::to_string(ko.second.m_x) + ", \"y\": " + std::to_string(ko.second.m_y) + " }";
-        if (++k < snap.m_origins.size()) {
-          out += ",";
-        }
-      }
-      out += "\n  },\n  \"layouts\": {";
-      k = 0;
-      for (const auto &layout : layout_rotations) {
-        out += "\n    \"" + layout.first + "\": { \"rotation\": " + std::to_string(layout.second) + " }";
-        if (++k < layout_rotations.size()) {
-          out += ",";
-        }
-      }
-      out += "\n  }\n}";
-      return write_snapshot_text_atomically(out, path);
-    }
-
     // Load snapshot from file with compatibility metadata.
     std::optional<LoadedSnapshot> load_display_settings_snapshot_with_metadata(const std::filesystem::path &path) const {
-      std::error_code ec;
-      if (!std::filesystem::exists(path, ec)) {
+      const auto file = read_file(path);
+      if (!file) {
         return std::nullopt;
       }
-      FILE *f = _wfopen(path.wstring().c_str(), L"rb");
-      if (!f) {
-        return std::nullopt;
-      }
-      auto guard = std::unique_ptr<FILE, int (*)(FILE *)>(f, fclose);
-      std::string data;
-      char buf[4096];
-      while (size_t n = fread(buf, 1, sizeof(buf), f)) {
-        data.append(buf, n);
-      }
+      const std::string &data = *file;
 
       display_device::DisplaySettingsSnapshot snap;
       int snapshot_version = 1;
@@ -1352,38 +1254,16 @@ namespace {
       return loaded;
     }
 
-    // Load snapshot from file.
-    std::optional<display_device::DisplaySettingsSnapshot> load_display_settings_snapshot(const std::filesystem::path &path) const {
-      auto loaded = load_display_settings_snapshot_with_metadata(path);
-      if (!loaded) {
-        return std::nullopt;
-      }
-      return loaded->snapshot;
-    }
-
     bool snapshot_file_has_restore_payload(const std::filesystem::path &path) const {
-      std::error_code ec;
-      if (!std::filesystem::exists(path, ec) || ec) {
+      const auto data = read_file(path);
+      if (!data) {
         return false;
       }
-
-      FILE *f = _wfopen(path.wstring().c_str(), L"rb");
-      if (!f) {
-        return false;
-      }
-
-      std::string data;
-      char buf[4096];
-      size_t n = 0;
-      while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
-        data.append(buf, n);
-      }
-      fclose(f);
 
       try {
         display_device::DisplaySettingsSnapshot snap;
-        parse_topology_field(find_str_section(data, "topology"), snap);
-        parse_modes_field(find_str_section(data, "modes"), snap);
+        parse_topology_field(find_str_section(*data, "topology"), snap);
+        parse_modes_field(find_str_section(*data, "modes"), snap);
         return !snap.m_topology.empty() && !snap.m_modes.empty();
       } catch (...) {
         return false;
@@ -1428,10 +1308,6 @@ namespace {
         }
       }
       snapshot_exclude_devices_.assign(unique.begin(), unique.end());
-    }
-
-    std::vector<std::string> snapshot_exclusions_copy_public() const {
-      return snapshot_exclusions_copy();
     }
 
   private:
@@ -1726,45 +1602,6 @@ namespace {
       return PreparedRotation {display_name, std::move(buf), false};
     }
 
-    /**
-     * @brief Apply a single rotation immediately (non-batched). Used when only one display
-     *        needs rotation, so batching overhead is unnecessary.
-     */
-    bool apply_display_rotation_degrees(const std::wstring &display_name, int degrees) const {
-      auto prepared = prepare_display_rotation(display_name, degrees);
-      if (!prepared) {
-        return false;
-      }
-      if (prepared->already_correct) {
-        return true;
-      }
-
-      auto *request = reinterpret_cast<DEVMODEW *>(prepared->devmode_buffer.data());
-
-      LONG test_result = ChangeDisplaySettingsExW(display_name.c_str(), request, nullptr, CDS_TEST, nullptr);
-      if (test_result != DISP_CHANGE_SUCCESSFUL) {
-        BOOST_LOG(warning) << "Layout restore: CDS_TEST failed for display "
-                           << std::string(display_name.begin(), display_name.end())
-                           << " (error=" << test_result << ")";
-        return false;
-      }
-
-      LONG apply_result = ChangeDisplaySettingsExW(display_name.c_str(), request, nullptr, CDS_UPDATEREGISTRY, nullptr);
-      if (apply_result == DISP_CHANGE_SUCCESSFUL) {
-        return true;
-      }
-
-      apply_result = ChangeDisplaySettingsExW(display_name.c_str(), request, nullptr, 0, nullptr);
-      if (apply_result == DISP_CHANGE_SUCCESSFUL) {
-        return true;
-      }
-
-      BOOST_LOG(warning) << "Layout restore: ChangeDisplaySettingsEx failed for display "
-                         << std::string(display_name.begin(), display_name.end())
-                         << " (error=" << apply_result << ")";
-      return false;
-    }
-
   public:
     display_device::EnumeratedDeviceList enumerate_devices(display_device::DeviceEnumerationDetail detail) const {
       if (!ensure_initialized()) {
@@ -1801,48 +1638,6 @@ namespace {
         return {};
       }
       return data.substr(p + 1);
-    }
-
-    std::optional<display_device::EnumeratedDevice::Info> get_device_info_minimal(const std::string &device_id) const {
-      if (!ensure_initialized()) {
-        return std::nullopt;
-      }
-      try {
-        auto devices = m_dd->enumAvailableDevices(display_device::DeviceEnumerationDetail::Minimal);
-        for (const auto &device : devices) {
-          if (device.m_device_id == device_id && device.m_info) {
-            return device.m_info;
-          }
-        }
-      } catch (...) {
-      }
-      return std::nullopt;
-    }
-
-    bool info_matches_config(
-      const display_device::EnumeratedDevice::Info &info,
-      const display_device::SingleDisplayConfiguration &cfg
-    ) const {
-      if (cfg.m_resolution) {
-        if (info.m_resolution.m_width != cfg.m_resolution->m_width ||
-            info.m_resolution.m_height != cfg.m_resolution->m_height) {
-          return false;
-        }
-      }
-
-      if (cfg.m_refresh_rate) {
-        if (!display_helper::refresh_rate_matches(*cfg.m_refresh_rate, info.m_refresh_rate)) {
-          return false;
-        }
-      }
-
-      if (cfg.m_hdr_state) {
-        if (!info.m_hdr_state || *info.m_hdr_state != *cfg.m_hdr_state) {
-          return false;
-        }
-      }
-
-      return true;
     }
 
     static void parse_primary_field(const std::string &prim, display_device::DisplaySettingsSnapshot &snap) {
@@ -2338,8 +2133,6 @@ namespace {
     std::atomic<long long> last_restore_event_ms {0};
     std::atomic<bool> restore_stage_running {false};
     std::atomic<RestoreWindow> restore_active_window {RestoreWindow::Event};
-    std::atomic<bool> retry_apply_on_topology {false};
-    std::atomic<bool> retry_revert_on_topology {false};
     // A refresh-only request transfers refresh-rate ownership to Sunshine's
     // adaptive virtual-display controller. Keep that rate in the configuration
     // used by delayed verification so the verifier cannot start a base/high-rate
@@ -2351,10 +2144,7 @@ namespace {
     std::atomic<bool> *running_flag {nullptr};
     std::jthread delayed_reapply_thread;  // Best-effort re-apply timer
     std::mutex delayed_reapply_mutex;
-    std::jthread hdr_blank_thread;  // Async HDR workaround thread (one-shot)
     std::jthread post_apply_thread;  // Async post-apply tasks (shell refresh, re-apply, HDR blank)
-    std::filesystem::path golden_path;  // file to store golden snapshot
-    std::filesystem::path golden_status_path;  // restore health marker for golden snapshot
     std::filesystem::path session_current_path;  // file to store current session baseline snapshot (first apply)
     std::filesystem::path session_previous_path;  // file to persist last known-good baseline across runs
     std::atomic<bool> session_saved {false};
@@ -2369,15 +2159,6 @@ namespace {
     // not yet been confirmed. DISARM/SNAPSHOT_CURRENT from a later stream-start
     // probe must not cancel or overwrite that restore baseline.
     std::atomic<bool> restore_attempted_unconfirmed {false};
-    // Guard: if a session restore succeeded recently, suppress Golden for a cooldown
-    std::atomic<long long> last_session_restore_success_ms {0};
-    // After a few consecutive confirmed session fallbacks, stop forcing golden
-    // retries within the same restore request.
-    std::atomic<size_t> golden_pending_session_fallbacks {0};
-    // When true, prefer golden snapshot over session snapshots during restore (reduces stuck virtual screens)
-    std::atomic<bool> always_restore_from_golden {false};
-    // When true, prefer golden over previous only when current is unavailable.
-    std::atomic<bool> prefer_golden_if_current_missing {true};
     // Set by APPLY. When false, a broken Sunshine IPC connection should not
     // autonomously restore because the stream is intentionally pause-retained.
     std::atomic<bool> restore_on_disconnect {true};
@@ -2401,12 +2182,6 @@ namespace {
     static constexpr auto kHeartbeatMissWindow = std::chrono::seconds(30);
     static constexpr auto kHeartbeatRecoveryWindow = std::chrono::minutes(2);
     static constexpr auto kVerificationSettleDelay = std::chrono::milliseconds(250);
-    static constexpr size_t kGoldenFallbackCompletionThreshold = 3;
-    static constexpr size_t kGoldenOutOfDateFailureThreshold = 3;
-    static constexpr auto kGoldenOutOfDateFailureWindow = std::chrono::hours(72);
-    std::mutex golden_restore_issue_mutex;
-    bool golden_restore_had_issue_this_request {false};
-    std::string golden_restore_last_issue;
     std::atomic<size_t> restore_backoff_index {0};
     std::atomic<long long> restore_next_allowed_ms {0};
     static constexpr std::array<std::chrono::seconds, 8> kRestoreBackoffProfile {
@@ -2426,8 +2201,6 @@ namespace {
     std::atomic<bool> command_worker_stop {false};
     std::jthread command_worker;
     std::atomic<uint64_t> command_worker_epoch {0};
-    std::mutex async_join_mutex;  // Guards async joiners used to avoid blocking the command loop
-    std::vector<std::jthread> async_join_threads;
 
     static long long steady_now_ms() {
       return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -2505,161 +2278,6 @@ namespace {
     void reset_restore_backoff() {
       restore_backoff_index.store(0, std::memory_order_release);
       restore_next_allowed_ms.store(0, std::memory_order_release);
-    }
-
-    void reset_pending_golden_session_fallbacks() {
-      golden_pending_session_fallbacks.store(0, std::memory_order_release);
-    }
-
-    size_t note_pending_golden_session_fallback() {
-      return golden_pending_session_fallbacks.fetch_add(1, std::memory_order_acq_rel) + 1;
-    }
-
-    bool write_text_atomically(const std::filesystem::path &path, const std::string &text) const {
-      if (path.empty()) {
-        return false;
-      }
-
-      std::error_code ec;
-      std::filesystem::create_directories(path.parent_path(), ec);
-
-      auto temp_path = path;
-      temp_path += L".tmp";
-
-      {
-        FILE *f = _wfopen(temp_path.wstring().c_str(), L"wb");
-        if (!f) {
-          return false;
-        }
-        auto guard = std::unique_ptr<FILE, int (*)(FILE *)>(f, fclose);
-        const auto written = fwrite(text.data(), 1, text.size(), f);
-        if (written != text.size()) {
-          guard.reset();
-          std::error_code ec_rm_tmp;
-          std::filesystem::remove(temp_path, ec_rm_tmp);
-          return false;
-        }
-      }
-
-      std::error_code ec_move;
-      std::filesystem::rename(temp_path, path, ec_move);
-      if (!ec_move) {
-        return true;
-      }
-
-      std::error_code ec_copy;
-      std::filesystem::copy_file(temp_path, path, std::filesystem::copy_options::overwrite_existing, ec_copy);
-      std::error_code ec_rm_tmp;
-      std::filesystem::remove(temp_path, ec_rm_tmp);
-      return !ec_copy;
-    }
-
-    void clear_golden_restore_status(const char *reason) {
-      reset_golden_restore_request_tracking();
-      if (golden_status_path.empty()) {
-        return;
-      }
-
-      std::error_code ec;
-      const bool removed = std::filesystem::remove(golden_status_path, ec);
-      if (removed && !ec) {
-        BOOST_LOG(info) << "Golden restore health reset"
-                        << (reason ? std::string(" (") + reason + ")" : "") << ".";
-      }
-    }
-
-    void reset_golden_restore_request_tracking() {
-      std::lock_guard<std::mutex> lock(golden_restore_issue_mutex);
-      golden_restore_had_issue_this_request = false;
-      golden_restore_last_issue.clear();
-    }
-
-    void note_golden_restore_issue(const char *reason) {
-      std::lock_guard<std::mutex> lock(golden_restore_issue_mutex);
-      golden_restore_had_issue_this_request = true;
-      golden_restore_last_issue = reason && *reason ? reason : "restore_failed";
-    }
-
-    void register_unresolved_golden_restore_request(const char *context) {
-      std::string reason;
-      {
-        std::lock_guard<std::mutex> lock(golden_restore_issue_mutex);
-        if (!golden_restore_had_issue_this_request) {
-          return;
-        }
-        reason = golden_restore_last_issue.empty() ? "restore_failed" : golden_restore_last_issue;
-        golden_restore_had_issue_this_request = false;
-        golden_restore_last_issue.clear();
-      }
-
-      const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                            std::chrono::system_clock::now().time_since_epoch()
-      )
-                            .count();
-
-      long long first_failure_ms = now_ms;
-      size_t failures = 0;
-      if (!golden_status_path.empty()) {
-        try {
-          std::ifstream file(golden_status_path, std::ios::binary);
-          if (file.is_open()) {
-            auto previous = nlohmann::json::parse(file, nullptr, false);
-            if (!previous.is_discarded() && previous.is_object()) {
-              first_failure_ms = previous.value("first_failure_unix_ms", first_failure_ms);
-              failures = static_cast<size_t>(previous.value("unresolved_restore_attempts", 0ull));
-            }
-          }
-        } catch (...) {
-        }
-      }
-
-      failures += 1;
-      const auto failure_window_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                       kGoldenOutOfDateFailureWindow
-      )
-                                       .count();
-      const auto unresolved_ms = std::max<long long>(0, now_ms - first_failure_ms);
-      const bool enough_attempts = failures >= kGoldenOutOfDateFailureThreshold;
-      const bool old_enough = unresolved_ms >= failure_window_ms;
-      const bool should_warn = enough_attempts && old_enough;
-
-      nlohmann::json status;
-      status["snapshot_out_of_date"] = should_warn;
-      status["reason"] = should_warn ? "restore_failed_for_days" : reason;
-      status["last_failure_reason"] = reason;
-      status["unresolved_restore_attempts"] = failures;
-      status["failure_threshold"] = kGoldenOutOfDateFailureThreshold;
-      status["failure_window_hours"] = std::chrono::duration_cast<std::chrono::hours>(
-                                         kGoldenOutOfDateFailureWindow
-      )
-                                         .count();
-      status["first_failure_unix_ms"] = first_failure_ms;
-      status["latest_failure_unix_ms"] = now_ms;
-      status["updated_at_unix_ms"] = now_ms;
-
-      if (!write_text_atomically(golden_status_path, status.dump(2) + "\n")) {
-        BOOST_LOG(warning) << "Golden restore remained unresolved"
-                           << (context ? std::string(" (") + context + ")" : "")
-                           << ", but failed to write restore health marker.";
-        return;
-      }
-
-      if (should_warn) {
-        BOOST_LOG(warning) << "Golden restore has remained unresolved for "
-                           << std::chrono::duration_cast<std::chrono::hours>(
-                                std::chrono::milliseconds(unresolved_ms)
-                              )
-                                .count()
-                           << "h across " << failures
-                           << " restore request(s); marking saved display snapshot as possibly out of date.";
-      } else {
-        BOOST_LOG(info) << "Golden restore remained unresolved"
-                        << (context ? std::string(" (") + context + ")" : "")
-                        << " (" << reason << "); observing for "
-                        << kGoldenOutOfDateFailureThreshold << " attempts over "
-                        << std::chrono::duration_cast<std::chrono::hours>(kGoldenOutOfDateFailureWindow).count()
-                        << "h before warning.";
-      }
     }
 
     void arm_restore_grace(std::chrono::milliseconds delay, const char *reason) {
@@ -2833,58 +2451,6 @@ namespace {
       return replaced;
     }
 
-    void prepare_session_topology() {
-      if (session_saved.load(std::memory_order_acquire)) {
-        return;
-      }
-      std::error_code ec_exist;
-      const bool exists = std::filesystem::exists(session_current_path, ec_exist);
-      if (exists && !ec_exist) {
-        session_saved.store(true, std::memory_order_release);
-        BOOST_LOG(info) << "Session baseline already exists; preserving existing snapshot: "
-                        << session_current_path.string();
-        return;
-      }
-      const bool saved = save_snapshot_with_retry(session_current_path, "session-baseline");
-      session_saved.store(saved, std::memory_order_release);
-      BOOST_LOG(info) << "Saved session baseline snapshot to file: "
-                      << (saved ? "true" : "false");
-    }
-
-    void ensure_session_state(const display_device::ActiveTopology &expected_topology) {
-      if (session_saved.load(std::memory_order_acquire)) {
-        return;
-      }
-      std::error_code ec_exist;
-      if (std::filesystem::exists(session_current_path, ec_exist) && !ec_exist) {
-        session_saved.store(true, std::memory_order_release);
-        return;
-      }
-
-      const auto actual = controller.snapshot().m_topology;
-      const bool matches_expected = controller.is_topology_the_same(actual, expected_topology);
-
-      std::error_code ec_prev;
-      const bool has_prev = std::filesystem::exists(session_previous_path, ec_prev) && !ec_prev;
-      if (has_prev && matches_expected) {
-        auto prev = controller.load_display_settings_snapshot(session_previous_path);
-        if (prev && !controller.is_topology_the_same(prev->m_topology, expected_topology)) {
-          std::error_code ec_copy;
-          std::filesystem::copy_file(session_previous_path, session_current_path, std::filesystem::copy_options::overwrite_existing, ec_copy);
-          if (!ec_copy) {
-            BOOST_LOG(info) << "Promoted previous session snapshot to current.";
-            session_saved.store(true, std::memory_order_release);
-            return;
-          }
-          BOOST_LOG(warning) << "Failed to promote previous ΓåÆ current (copy error); will snapshot current instead.";
-        }
-      }
-
-      const bool saved = save_snapshot_with_retry(session_current_path, "session-baseline-fresh");
-      session_saved.store(saved, std::memory_order_release);
-      BOOST_LOG(info) << "Saved session baseline snapshot (fresh) to file: " << (saved ? "true" : "false");
-    }
-
     // Read a stable snapshot: two identical consecutive reads within the deadline
     bool read_stable_snapshot(
       display_device::DisplaySettingsSnapshot &out,
@@ -2916,30 +2482,6 @@ namespace {
       return false;
     }
 
-    void schedule_hdr_blank_if_needed(bool enabled) {
-      cancel_hdr_blank();
-      if (!enabled) {
-        return;
-      }
-      hdr_blank_thread = std::jthread(&ServiceState::hdr_blank_proc, this);
-    }
-
-    void cancel_hdr_blank() {
-      if (hdr_blank_thread.joinable()) {
-        hdr_blank_thread.request_stop();
-        hdr_blank_thread.join();
-      }
-    }
-
-    static void hdr_blank_proc(std::stop_token st, ServiceState *self) {
-      using namespace std::chrono_literals;
-      if (st.stop_requested()) {
-        return;
-      }
-      // The delay is between disabling HDR and restoring it on the same displays.
-      self->controller.blank_hdr_states(1000ms);
-    }
-
     // Windows enumerates topology groups in an arbitrary, session-dependent order;
     // only the set of groups (and their members) is meaningful, mirroring
     // WinDisplayDevice::isTopologyTheSame.
@@ -2966,65 +2508,6 @@ namespace {
         return a.m_origins == b.m_origins;
       }
       return true;
-    }
-
-    static std::set<std::string> snapshot_device_set(const display_device::DisplaySettingsSnapshot &s) {
-      std::set<std::string> out;
-      for (const auto &grp : s.m_topology) {
-        for (const auto &id : grp) {
-          out.insert(id);
-        }
-      }
-      if (out.empty()) {
-        for (const auto &kv : s.m_modes) {
-          out.insert(kv.first);
-        }
-      }
-      return out;
-    }
-
-    static std::set<std::string> topology_device_set(const display_device::ActiveTopology &topology) {
-      std::set<std::string> out;
-      for (const auto &grp : topology) {
-        out.insert(grp.begin(), grp.end());
-      }
-      return out;
-    }
-
-    bool should_skip_session_snapshot(
-      const display_device::SingleDisplayConfiguration &cfg,
-      const display_device::DisplaySettingsSnapshot &snap
-    ) {
-      using Prep = display_device::SingleDisplayConfiguration::DevicePreparation;
-      if (cfg.m_device_prep != Prep::EnsureOnlyDisplay) {
-        return false;
-      }
-      auto expected_topology = controller.compute_expected_topology(cfg);
-      if (!expected_topology) {
-        return false;
-      }
-      if (!controller.is_topology_the_same(snap.m_topology, *expected_topology)) {
-        return false;
-      }
-      const auto expected_devices = topology_device_set(*expected_topology);
-      if (expected_devices.empty()) {
-        return false;
-      }
-      const auto snap_devices = snapshot_device_set(snap);
-      if (snap_devices != expected_devices) {
-        return false;
-      }
-      const auto all_devices = controller.enum_all_device_ids();
-      for (const auto &id : all_devices) {
-        if (!expected_devices.contains(id)) {
-          return true;
-        }
-      }
-      return false;
-    }
-
-    static bool equal_monitors_only(const display_device::DisplaySettingsSnapshot &a, const display_device::DisplaySettingsSnapshot &b) {
-      return snapshot_device_set(a) == snapshot_device_set(b);
     }
 
     // Quiet period: ensure no changes for the specified duration
@@ -3133,199 +2616,6 @@ namespace {
       return false;
     }
 
-    // Helper to access known-present devices: union of active (modes keys)
-    // and all enumerated devices (captures inactive but connected displays).
-    std::set<std::string> known_present_devices() {
-      std::set<std::string> result;
-      try {
-        // Active devices (have modes)
-        const auto snap = controller.snapshot();
-        for (const auto &kv : snap.m_modes) {
-          result.insert(kv.first);
-        }
-        // Enumerated devices (active or inactive)
-        const auto all = controller.enum_all_device_ids();
-        result.insert(all.begin(), all.end());
-        // Fallback to topology flatten if the above produced nothing
-        if (result.empty()) {
-          for (const auto &grp : snap.m_topology) {
-            result.insert(grp.begin(), grp.end());
-          }
-        }
-      } catch (...) {}
-      return result;
-    }
-
-    // Golden cooldown and device presence pre-checks
-    bool should_skip_golden(const display_device::DisplaySettingsSnapshot &golden) {
-      const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                            std::chrono::steady_clock::now().time_since_epoch()
-      )
-                            .count();
-      const auto last_ok = last_session_restore_success_ms.load(std::memory_order_acquire);
-      if (last_ok != 0 && (now_ms - last_ok) < 60'000) {
-        BOOST_LOG(info) << "Skipping golden: recent session restore success guard active.";
-        return true;
-      }
-      // Ensure all devices in golden exist now
-      std::set<std::string> golden_devices;
-      for (const auto &grp : golden.m_topology) {
-        for (const auto &id : grp) {
-          golden_devices.insert(id);
-        }
-      }
-      if (golden_devices.empty()) {
-        // be conservative if snapshot malformed
-        return true;
-      }
-      const auto present = known_present_devices();
-      for (const auto &id : golden_devices) {
-        if (!present.contains(id)) {
-          BOOST_LOG(info) << "Skipping golden: device not present: " << id;
-          return true;
-        }
-      }
-      return false;
-    }
-
-    void clear_session_restore_snapshots_after_golden() {
-      std::error_code ec_cur;
-      const bool removed_current = std::filesystem::remove(session_current_path, ec_cur);
-      std::error_code ec_prev;
-      const bool removed_previous = std::filesystem::remove(session_previous_path, ec_prev);
-      session_saved.store(false, std::memory_order_release);
-
-      BOOST_LOG(info) << "Golden restore cleanup: removed current=" << (removed_current && !ec_cur ? "true" : "false")
-                      << ", previous=" << (removed_previous && !ec_prev ? "true" : "false");
-
-      if (ec_cur) {
-        BOOST_LOG(warning) << "Golden restore cleanup: failed to remove current session snapshot '"
-                           << session_current_path.string() << "' (ec=" << ec_cur.value() << ")";
-      }
-      if (ec_prev) {
-        BOOST_LOG(warning) << "Golden restore cleanup: failed to remove previous session snapshot '"
-                           << session_previous_path.string() << "' (ec=" << ec_prev.value() << ")";
-      }
-    }
-
-    // Apply the golden snapshot (if available) and verify the system now matches it.
-    // Performs up to two attempts (initial + one retry) with short pauses to allow
-    // Windows to settle. Returns true only if the post-apply signature exactly
-    // matches the golden snapshot signature.
-    bool apply_golden_and_confirm(std::stop_token st, uint64_t guard_generation) {
-      auto golden_loaded = controller.load_display_settings_snapshot_with_metadata(golden_path);
-      if (!golden_loaded) {
-        BOOST_LOG(warning) << "Golden restore snapshot not found; cannot perform revert.";
-        return false;
-      }
-      const auto &golden = golden_loaded->snapshot;
-      const auto &golden_layouts = golden_loaded->layout_rotations;
-      const bool require_layout_match = golden_loaded->has_layout_data;
-      if (!require_layout_match && golden_loaded->snapshot_version < DisplayController::snapshot_layout_version_latest) {
-        BOOST_LOG(info) << "Golden restore snapshot uses legacy schema (version "
-                        << golden_loaded->snapshot_version << "): no display layout metadata.";
-      }
-
-      if (should_skip_golden(golden)) {
-        return false;
-      }
-
-      const auto before_sig = controller.signature(controller.snapshot());
-
-      const auto should_cancel = [&]() {
-        if (restore_cancel_generation.load(std::memory_order_acquire) != guard_generation) {
-          return true;
-        }
-        if (!restore_requested.load(std::memory_order_acquire)) {
-          return true;
-        }
-        return st.stop_possible() && st.stop_requested();
-      };
-
-      auto confirm_current_matches_golden = [&]() -> bool {
-        display_device::DisplaySettingsSnapshot cur;
-        const bool got_stable = read_stable_snapshot(cur, 2000ms, 150ms, st);
-        if (should_cancel()) {
-          return false;
-        }
-        const bool layout_ok = !require_layout_match || controller.current_layout_matches(golden_layouts);
-        const bool ok = got_stable && equal_snapshots_strict(cur, golden) && layout_ok && quiet_period(750ms, 150ms, st);
-        if (ok) {
-          BOOST_LOG(info) << "Golden restore: current state already matches golden snapshot; skipping apply.";
-        }
-        return ok;
-      };
-
-      if (should_cancel()) {
-        return false;
-      }
-      if (confirm_current_matches_golden()) {
-        BOOST_LOG(info) << "Golden restore confirmed without apply; clearing session restore snapshots.";
-        clear_session_restore_snapshots_after_golden();
-        clear_golden_restore_status("restore confirmed");
-        return true;
-      }
-
-      // Attempt 1
-      if (should_cancel()) {
-        return false;
-      }
-      (void) controller.apply_snapshot(golden, require_layout_match ? &golden_layouts : nullptr);
-      display_device::DisplaySettingsSnapshot cur;
-      const bool got_stable = read_stable_snapshot(cur, 2000ms, 150ms, st);
-      if (should_cancel()) {
-        return false;
-      }
-      const bool layout_ok_1 = !require_layout_match || controller.current_layout_matches(golden_layouts);
-      bool ok = got_stable && equal_snapshots_strict(cur, golden) && layout_ok_1 && quiet_period(750ms, 150ms, st);
-      BOOST_LOG(info) << "Golden restore attempt #1: before_sig=" << before_sig
-                      << ", current_sig=" << controller.signature(cur)
-                      << ", golden_sig=" << controller.signature(golden)
-                      << ", layout_match=" << (layout_ok_1 ? "true" : "false")
-                      << ", match=" << (ok ? "true" : "false");
-      if (ok) {
-        BOOST_LOG(info) << "Golden restore confirmed; clearing session restore snapshots.";
-        clear_session_restore_snapshots_after_golden();
-        clear_golden_restore_status("restore confirmed");
-        return true;
-      }
-
-      // Attempt 2 (double-check) after a short delay
-      if (should_cancel()) {
-        return false;
-      }
-      if (!wait_with_cancel(st, 700ms, should_cancel)) {
-        return false;
-      }
-      if (should_cancel()) {
-        return false;
-      }
-      if (confirm_current_matches_golden()) {
-        BOOST_LOG(info) << "Golden restore confirmed before retry apply; clearing session restore snapshots.";
-        clear_session_restore_snapshots_after_golden();
-        clear_golden_restore_status("restore confirmed");
-        return true;
-      }
-      (void) controller.apply_snapshot(golden, require_layout_match ? &golden_layouts : nullptr);
-      display_device::DisplaySettingsSnapshot cur2;
-      const bool got_stable2 = read_stable_snapshot(cur2, 2000ms, 150ms, st);
-      if (should_cancel()) {
-        return false;
-      }
-      const bool layout_ok_2 = !require_layout_match || controller.current_layout_matches(golden_layouts);
-      ok = got_stable2 && equal_snapshots_strict(cur2, golden) && layout_ok_2 && quiet_period(750ms, 150ms, st);
-      BOOST_LOG(info) << "Golden restore attempt #2: current_sig=" << controller.signature(cur2)
-                      << ", golden_sig=" << controller.signature(golden)
-                      << ", layout_match=" << (layout_ok_2 ? "true" : "false")
-                      << ", match=" << (ok ? "true" : "false");
-      if (ok) {
-        BOOST_LOG(info) << "Golden restore confirmed (retry); clearing session restore snapshots.";
-        clear_session_restore_snapshots_after_golden();
-        clear_golden_restore_status("restore confirmed");
-      }
-      return ok;
-    }
-
     // Apply a session snapshot (current/previous) and verify the system now matches it.
     bool apply_session_snapshot_from_path(
       const std::filesystem::path &path,
@@ -3391,83 +2681,44 @@ namespace {
         return ok;
       };
 
-      if (should_cancel()) {
-        return false;
-      }
-      if (confirm_current_matches_session()) {
-        const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                              std::chrono::steady_clock::now().time_since_epoch()
-        )
-                              .count();
-        last_session_restore_success_ms.store(now_ms, std::memory_order_release);
-        return true;
-      }
-
-      if (should_cancel()) {
-        return false;
-      }
-      (void) controller.apply_snapshot(base, require_layout_match ? &base_layouts : nullptr);
-      display_device::DisplaySettingsSnapshot cur;
-      const bool got_stable = read_stable_snapshot(cur, 2000ms, 150ms, st);
-      if (should_cancel()) {
-        return false;
-      }
-      const bool layout_ok_1 = !require_layout_match || controller.current_layout_matches(base_layouts);
-      bool ok = got_stable && equal_snapshots_strict(cur, base) && layout_ok_1 && quiet_period(750ms, 150ms, st);
-      BOOST_LOG(info) << "Session restore (" << (label ? label : "session") << ") attempt #1: before_sig="
-                      << before_sig << ", current_sig=" << controller.signature(cur)
-                      << ", baseline_sig=" << controller.signature(base)
-                      << ", layout_match=" << (layout_ok_1 ? "true" : "false")
-                      << ", match=" << (ok ? "true" : "false");
-      if (!ok) {
-        if (should_cancel()) {
-          return false;
-        }
-        if (!wait_with_cancel(st, 700ms, should_cancel)) {
+      constexpr int kAttempts = 2;
+      for (int attempt = 1; attempt <= kAttempts; ++attempt) {
+        if (attempt > 1 && !wait_with_cancel(st, 700ms, should_cancel)) {
           return false;
         }
         if (should_cancel()) {
           return false;
         }
         if (confirm_current_matches_session()) {
-          const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                std::chrono::steady_clock::now().time_since_epoch()
-          )
-                                .count();
-          last_session_restore_success_ms.store(now_ms, std::memory_order_release);
           return true;
         }
-        (void) controller.apply_snapshot(base, require_layout_match ? &base_layouts : nullptr);
-        display_device::DisplaySettingsSnapshot cur2;
-        const bool got_stable2 = read_stable_snapshot(cur2, 2000ms, 150ms, st);
         if (should_cancel()) {
           return false;
         }
-        const bool layout_ok_2 = !require_layout_match || controller.current_layout_matches(base_layouts);
-        ok = got_stable2 && equal_snapshots_strict(cur2, base) && layout_ok_2 && quiet_period(750ms, 150ms, st);
-        BOOST_LOG(info) << "Session restore (" << (label ? label : "session")
-                        << ") attempt #2: current_sig=" << controller.signature(cur2)
-                        << ", baseline_sig=" << controller.signature(base)
-                        << ", layout_match=" << (layout_ok_2 ? "true" : "false")
-                        << ", match=" << (ok ? "true" : "false");
-      }
 
-      if (ok) {
-        const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                              std::chrono::steady_clock::now().time_since_epoch()
-        )
-                              .count();
-        last_session_restore_success_ms.store(now_ms, std::memory_order_release);
+        (void) controller.apply_snapshot(base, require_layout_match ? &base_layouts : nullptr);
+        display_device::DisplaySettingsSnapshot cur;
+        const bool got_stable = read_stable_snapshot(cur, 2000ms, 150ms, st);
+        if (should_cancel()) {
+          return false;
+        }
+        const bool layout_ok = !require_layout_match || controller.current_layout_matches(base_layouts);
+        const bool ok = got_stable && equal_snapshots_strict(cur, base) && layout_ok && quiet_period(750ms, 150ms, st);
+        BOOST_LOG(info) << "Session restore (" << (label ? label : "session") << ") attempt #" << attempt
+                        << ": before_sig=" << before_sig << ", current_sig=" << controller.signature(cur)
+                        << ", baseline_sig=" << controller.signature(base)
+                        << ", layout_match=" << (layout_ok ? "true" : "false")
+                        << ", match=" << (ok ? "true" : "false");
+        if (ok) {
+          return true;
+        }
       }
-      return ok;
+      return false;
     }
 
     // Attempt a restore once if a valid topology is present. Returns true only
     // when restore is fully complete, false otherwise.
-    // When always_restore_from_golden is true, golden snapshot is preferred. A
-    // session snapshot may be applied as a temporary fallback, but the helper
-    // keeps polling until golden restore succeeds or the restore window ends.
-    // Otherwise, prefers session baseline chain, then golden.
+    // Tries the current session snapshot, then the previous one.
     bool try_restore_once_if_valid(std::stop_token st, uint64_t guard_generation) {
       const auto cancelled = [&]() {
         if (restore_cancel_generation.load(std::memory_order_acquire) != guard_generation) {
@@ -3485,146 +2736,21 @@ namespace {
 
       restore_attempted_unconfirmed.store(true, std::memory_order_release);
 
-      const bool golden_first = always_restore_from_golden.load(std::memory_order_acquire);
-      if (!golden_first) {
-        reset_pending_golden_session_fallbacks();
-      }
-
-      // Lambda to try golden restore
-      auto try_golden = [&]() -> bool {
-        if (cancelled()) {
-          return false;
-        }
-        if (auto golden = controller.load_display_settings_snapshot(golden_path)) {
-          if (cancelled()) {
-            return false;
-          }
-          if (auto missing = controller.missing_devices_for_topology(golden->m_topology); !missing.empty()) {
-            std::string joined;
-            for (size_t i = 0; i < missing.size(); ++i) {
-              if (i > 0) {
-                joined += ", ";
-              }
-              joined += missing[i];
-            }
-            BOOST_LOG(info) << "Golden snapshot skipped (missing devices): [" << joined << "]";
-            note_golden_restore_issue("missing_devices");
-            return false;
-          }
-          if (controller.validate_topology_with_os(golden->m_topology)) {
-            if (apply_golden_and_confirm(st, guard_generation)) {
-              return true;
-            }
-            if (!cancelled()) {
-              note_golden_restore_issue("restore_not_confirmed");
-            }
-          } else {
-            note_golden_restore_issue("invalid_topology");
-          }
-        }
-        return false;
-      };
-
-      // Lambda to try session snapshots (current then previous)
-      bool tried_golden_before_previous = false;
-      auto try_session_snapshots = [&]() -> bool {
-        bool attempted_current = false;
-        const bool restored_current = apply_session_snapshot_from_path(
-          session_current_path,
-          "current",
-          st,
-          guard_generation,
-          attempted_current
-        );
-        if (restored_current) {
-          (void) promote_current_snapshot_to_previous("restore success");
-          return true;
-        }
-
-        const bool current_snapshot_unavailable = !attempted_current;
-        const bool prefer_golden_before_previous =
-          prefer_golden_if_current_missing.load(std::memory_order_acquire) && current_snapshot_unavailable;
-        if (prefer_golden_before_previous) {
-          std::error_code ec_prev, ec_golden;
-          const bool has_previous = std::filesystem::exists(session_previous_path, ec_prev) && !ec_prev;
-          const bool has_golden = std::filesystem::exists(golden_path, ec_golden) && !ec_golden;
-          if (has_previous && has_golden) {
-            tried_golden_before_previous = true;
-            BOOST_LOG(info) << "Restore: current snapshot unavailable; preferring golden snapshot over previous session snapshot.";
-            if (try_golden()) {
-              return true;
-            }
-          }
-        }
-
-        bool attempted_previous = false;
-        const bool restored_previous = apply_session_snapshot_from_path(
-          session_previous_path,
-          "previous",
-          st,
-          guard_generation,
-          attempted_previous
-        );
-        if (restored_previous) {
-          if (attempted_current) {
-            std::error_code ec_rm_bad;
-            (void) std::filesystem::remove(session_current_path, ec_rm_bad);
-          }
-          return true;
-        }
-        (void) attempted_previous;
-        return false;
-      };
-
-      if (golden_first) {
-        // Prefer golden snapshot, fallback to session snapshots
-        BOOST_LOG(info) << "Restore: using golden-first strategy (always_restore_from_golden=true)";
-        if (try_golden()) {
-          reset_pending_golden_session_fallbacks();
-          return true;
-        }
-        // Golden failed. Session snapshots can keep the machine usable, but
-        // only retry golden a few times within the same restore request before
-        // accepting the confirmed session fallback.
-        if (!try_session_snapshots()) {
-          reset_pending_golden_session_fallbacks();
-          return false;
-        }
-
-        if (controller.load_display_settings_snapshot(golden_path)) {
-          const auto fallback_count = note_pending_golden_session_fallback();
-          if (fallback_count < kGoldenFallbackCompletionThreshold) {
-            BOOST_LOG(info) << "Restore: session fallback applied while golden snapshot remains pending; continuing polling (attempt "
-                            << fallback_count << '/' << kGoldenFallbackCompletionThreshold << ").";
-            return false;
-          }
-
-          reset_pending_golden_session_fallbacks();
-          BOOST_LOG(info) << "Restore: session fallback confirmed while golden snapshot remains pending; accepting session restore after "
-                          << kGoldenFallbackCompletionThreshold << " consecutive golden-first attempts.";
-          return true;
-        }
-
-        register_unresolved_golden_restore_request("session fallback accepted");
-        reset_pending_golden_session_fallbacks();
+      bool attempted_current = false;
+      if (apply_session_snapshot_from_path(session_current_path, "current", st, guard_generation, attempted_current)) {
+        (void) promote_current_snapshot_to_previous("restore success");
         return true;
-      } else {
-        // Default: prefer session snapshots, fallback to golden
-        if (try_session_snapshots()) {
-          if (tried_golden_before_previous) {
-            register_unresolved_golden_restore_request("session fallback accepted");
-          }
-          reset_pending_golden_session_fallbacks();
-          return true;
-        }
-        if (tried_golden_before_previous) {
-          reset_pending_golden_session_fallbacks();
-          return false;
-        }
-        const bool restored_golden = try_golden();
-        reset_pending_golden_session_fallbacks();
-        return restored_golden;
       }
+
+      bool attempted_previous = false;
+      if (!apply_session_snapshot_from_path(session_previous_path, "previous", st, guard_generation, attempted_previous)) {
+        return false;
+      }
+      if (attempted_current) {
+        std::error_code ec_rm_bad;
+        (void) std::filesystem::remove(session_current_path, ec_rm_bad);
+      }
+      return true;
     }
 
     // Start a background polling loop that checks every ~3s whether the
@@ -3682,8 +2808,6 @@ namespace {
       stop_and_join(restore_poll_thread, "restore-poll");
       restore_requested.store(false, std::memory_order_release);
       restore_origin_epoch.store(0, std::memory_order_release);
-      prefer_golden_if_current_missing.store(true, std::memory_order_release);
-      reset_pending_golden_session_fallbacks();
     }
 
     void disarm_restore_requests(const char *reason = nullptr) {
@@ -3694,8 +2818,6 @@ namespace {
       delete_restore_scheduled_task();
       direct_revert_bypass_grace.store(false, std::memory_order_release);
       exit_after_revert.store(false, std::memory_order_release);
-      retry_apply_on_topology.store(false, std::memory_order_release);
-      retry_revert_on_topology.store(false, std::memory_order_release);
       if (reason) {
         BOOST_LOG(info) << reason << " (pending_restore=" << (had_pending ? "true" : "false") << ")";
       } else if (had_pending) {
@@ -3719,9 +2841,7 @@ namespace {
 
     void clear_restore_origin() {
       restore_origin_epoch.store(0, std::memory_order_release);
-      prefer_golden_if_current_missing.store(true, std::memory_order_release);
       restore_attempted_unconfirmed.store(false, std::memory_order_release);
-      reset_pending_golden_session_fallbacks();
     }
 
     bool should_exit_after_restore() const {
@@ -3766,23 +2886,50 @@ namespace {
         }
       };
 
-      // If there is no session or golden snapshot, there is nothing to restore.
+      const auto clear_poll_state = [&]() {
+        self->restore_poll_active.store(false, std::memory_order_release);
+        self->restore_active_until_ms.store(0, std::memory_order_release);
+        self->restore_active_window.store(RestoreWindow::Event, std::memory_order_release);
+        self->last_restore_event_ms.store(0, std::memory_order_release);
+      };
+
+      const auto finish_polling = [&]() {
+        self->event_pump.stop();
+        self->event_pump_running.store(false, std::memory_order_release);
+        clear_poll_state();
+        self->restore_requested.store(false, std::memory_order_release);
+        self->clear_restore_origin();
+      };
+
+      const auto complete_restore = [&](const char *context) {
+        if (!cancelled()) {
+          self->reset_restore_backoff();
+          self->exit_after_revert.store(false, std::memory_order_release);
+          run_restore_cleanup(context);
+        }
+        if (!cancelled()) {
+          if (!self->should_exit_after_restore()) {
+            BOOST_LOG(info) << "Restore confirmed (" << context << "); keeping helper alive for newer connection.";
+          } else if (self->running_flag) {
+            BOOST_LOG(info) << "Restore confirmed (" << context << "); exiting helper.";
+            self->running_flag->store(false, std::memory_order_release);
+          }
+        }
+        finish_polling();
+      };
+
+      // If there is no session snapshot, there is nothing to restore.
       try {
-        std::error_code ec1, ec2;
+        std::error_code ec1;
         const bool has_session = std::filesystem::exists(self->session_current_path, ec1);
         std::error_code ec_prev;
         const bool has_previous = std::filesystem::exists(self->session_previous_path, ec_prev);
-        const bool has_golden = std::filesystem::exists(self->golden_path, ec2);
-        if (!has_session && !has_previous && !has_golden) {
-          BOOST_LOG(info) << "Restore polling: no session/previous or golden snapshot present; exiting helper.";
+        if (!has_session && !has_previous) {
+          BOOST_LOG(info) << "Restore polling: no current or previous snapshot present; exiting helper.";
           if (self->running_flag) {
             self->running_flag->store(false, std::memory_order_release);
           }
-          self->event_pump.stop();
-          self->event_pump_running.store(false, std::memory_order_release);
-          self->restore_poll_active.store(false, std::memory_order_release);
-          self->restore_requested.store(false, std::memory_order_release);
-          self->clear_restore_origin();
+          finish_polling();
           return;
         }
       } catch (...) {
@@ -3806,53 +2953,11 @@ namespace {
       } catch (...) {}
 
       if (initial_success) {
-        if (cancelled()) {
-          self->event_pump.stop();
-          self->event_pump_running.store(false, std::memory_order_release);
-          self->restore_poll_active.store(false, std::memory_order_release);
-          self->restore_active_until_ms.store(0, std::memory_order_release);
-          self->restore_active_window.store(RestoreWindow::Event, std::memory_order_release);
-          self->last_restore_event_ms.store(0, std::memory_order_release);
-          self->restore_requested.store(false, std::memory_order_release);
-          self->clear_restore_origin();
-          return;
-        }
-        self->reset_restore_backoff();
-        self->retry_revert_on_topology.store(false, std::memory_order_release);
-        self->exit_after_revert.store(false, std::memory_order_release);
-        run_restore_cleanup("initial attempt");
-
-        if (cancelled()) {
-          self->event_pump.stop();
-          self->event_pump_running.store(false, std::memory_order_release);
-          self->restore_poll_active.store(false, std::memory_order_release);
-          self->restore_active_until_ms.store(0, std::memory_order_release);
-          self->restore_active_window.store(RestoreWindow::Event, std::memory_order_release);
-          self->last_restore_event_ms.store(0, std::memory_order_release);
-          self->restore_requested.store(false, std::memory_order_release);
-          self->clear_restore_origin();
-          return;
-        }
-
-        const bool exit_helper = self->should_exit_after_restore();
-        if (exit_helper && self->running_flag) {
-          BOOST_LOG(info) << "Restore confirmed (initial attempt); exiting helper.";
-          self->running_flag->store(false, std::memory_order_release);
-        } else if (!exit_helper) {
-          BOOST_LOG(info) << "Restore confirmed (initial attempt); keeping helper alive for newer connection.";
-        }
-        self->event_pump.stop();
-        self->event_pump_running.store(false, std::memory_order_release);
-        self->restore_poll_active.store(false, std::memory_order_release);
-        self->restore_active_until_ms.store(0, std::memory_order_release);
-        self->restore_active_window.store(RestoreWindow::Event, std::memory_order_release);
-        self->last_restore_event_ms.store(0, std::memory_order_release);
-        self->restore_requested.store(false, std::memory_order_release);
-        self->clear_restore_origin();
+        complete_restore("initial attempt");
         return;
       }
 
-      if (initial_attempted && !initial_success) {
+      if (initial_attempted) {
         self->register_restore_failure();
       }
 
@@ -3921,49 +3026,7 @@ namespace {
         }
 
         if (success) {
-          if (cancelled()) {
-            self->event_pump.stop();
-            self->event_pump_running.store(false, std::memory_order_release);
-            self->restore_poll_active.store(false, std::memory_order_release);
-            self->restore_active_until_ms.store(0, std::memory_order_release);
-            self->restore_active_window.store(RestoreWindow::Event, std::memory_order_release);
-            self->last_restore_event_ms.store(0, std::memory_order_release);
-            self->restore_requested.store(false, std::memory_order_release);
-            self->clear_restore_origin();
-            return;
-          }
-          self->reset_restore_backoff();
-          self->retry_revert_on_topology.store(false, std::memory_order_release);
-          self->exit_after_revert.store(false, std::memory_order_release);
-          run_restore_cleanup("polling attempt");
-
-          if (cancelled()) {
-            self->event_pump.stop();
-            self->event_pump_running.store(false, std::memory_order_release);
-            self->restore_poll_active.store(false, std::memory_order_release);
-            self->restore_active_until_ms.store(0, std::memory_order_release);
-            self->restore_active_window.store(RestoreWindow::Event, std::memory_order_release);
-            self->last_restore_event_ms.store(0, std::memory_order_release);
-            self->restore_requested.store(false, std::memory_order_release);
-            self->clear_restore_origin();
-            return;
-          }
-
-          const bool exit_helper = self->should_exit_after_restore();
-          if (exit_helper && self->running_flag) {
-            BOOST_LOG(info) << "Restore confirmed; exiting helper.";
-            self->running_flag->store(false, std::memory_order_release);
-          } else if (!exit_helper) {
-            BOOST_LOG(info) << "Restore confirmed while newer connection active; helper remains running.";
-          }
-          self->restore_poll_active.store(false, std::memory_order_release);
-          self->event_pump.stop();
-          self->event_pump_running.store(false, std::memory_order_release);
-          self->restore_active_until_ms.store(0, std::memory_order_release);
-          self->restore_active_window.store(RestoreWindow::Event, std::memory_order_release);
-          self->last_restore_event_ms.store(0, std::memory_order_release);
-          self->restore_requested.store(false, std::memory_order_release);
-          self->clear_restore_origin();
+          complete_restore("polling attempt");
           return;
         }
 
@@ -3979,41 +3042,15 @@ namespace {
         }
       }
       self->restore_stage_running.store(false, std::memory_order_release);
-      self->restore_poll_active.store(false, std::memory_order_release);
-      self->restore_active_until_ms.store(0, std::memory_order_release);
-      self->restore_active_window.store(RestoreWindow::Event, std::memory_order_release);
-      self->last_restore_event_ms.store(0, std::memory_order_release);
       self->reset_restore_backoff();
 
+      // An expired window only pauses attempts: the event pump keeps running and
+      // the next display event starts the polling again.
       if (exit_due_to_timeout) {
-        self->register_unresolved_golden_restore_request("restore window exhausted");
+        clear_poll_state();
         return;
       }
-
-      if (!cancelled()) {
-        self->register_unresolved_golden_restore_request("restore ended unresolved");
-      }
-
-      self->event_pump.stop();
-      self->event_pump_running.store(false, std::memory_order_release);
-      self->restore_requested.store(false, std::memory_order_release);
-      self->clear_restore_origin();
-    }
-
-    void on_topology_changed() {
-      // Re-apply path
-      if (retry_apply_on_topology.load(std::memory_order_acquire)) {
-        BOOST_LOG(info) << "Topology changed: reattempting apply";
-        const auto cfg = effective_last_cfg();
-        if (cfg && controller.apply(*cfg)) {
-          retry_apply_on_topology.store(false, std::memory_order_release);
-          refresh_shell_after_display_change();
-        }
-        return;
-      }
-
-      // Revert/restore path is handled by restore polling loop now.
-      (void) 0;
+      finish_polling();
     }
 
     // Schedule delayed re-apply attempts to work around Windows sometimes forcing native
@@ -4036,28 +3073,6 @@ namespace {
       if (delayed_reapply_thread.joinable()) {
         delayed_reapply_thread.request_stop();
         delayed_reapply_thread.join();
-      }
-    }
-
-    void stop_and_async_join(std::jthread &thread, const char *label) {
-      if (!thread.joinable()) {
-        return;
-      }
-      thread.request_stop();
-      std::jthread joiner([label, t = std::move(thread)]() mutable {
-        const auto start = std::chrono::steady_clock::now();
-        if (t.joinable()) {
-          t.join();
-          const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - start
-          );
-          BOOST_LOG(debug) << "Async join completed for " << (label ? label : "thread")
-                           << " after " << elapsed.count() << "ms";
-        }
-      });
-      {
-        std::lock_guard<std::mutex> lg(async_join_mutex);
-        async_join_threads.emplace_back(std::move(joiner));
       }
     }
 
@@ -4166,11 +3181,6 @@ namespace {
       return true;
     }
 
-    bool configuration_matches_last() const {
-      const auto cfg = effective_last_cfg();
-      return !cfg || controller.configuration_matches_current_state(*cfg);
-    }
-
     void cancel_post_apply_tasks() {
       stop_and_join(post_apply_thread, "post-apply");
     }
@@ -4178,7 +3188,6 @@ namespace {
     void schedule_post_apply_tasks(
       bool enforce_snapshot,
       std::optional<std::string> before_sig,
-      bool wa_hdr_toggle,
       std::optional<std::string> requested_virtual_layout,
       std::vector<std::pair<std::string, display_device::Point>> monitor_position_overrides,
       std::vector<std::pair<std::string, std::pair<unsigned int, unsigned int>>> refresh_rate_overrides,
@@ -4189,7 +3198,6 @@ namespace {
         [this,
          enforce_snapshot,
          before_sig = std::move(before_sig),
-         wa_hdr_toggle,
          requested_virtual_layout = std::move(requested_virtual_layout),
          monitor_position_overrides = std::move(monitor_position_overrides),
          refresh_rate_overrides = std::move(refresh_rate_overrides),
@@ -4216,7 +3224,6 @@ namespace {
           if (cancelled()) {
             return;
           }
-          retry_apply_on_topology.store(false, std::memory_order_release);
           if (!reapply_delays.empty()) {
             if (cancelled()) {
               return;
@@ -4227,10 +3234,6 @@ namespace {
             return;
           }
           refresh_shell_after_display_change();
-          if (cancelled()) {
-            return;
-          }
-          schedule_hdr_blank_if_needed(wa_hdr_toggle);
           if (cancelled()) {
             return;
           }
@@ -4357,21 +3360,9 @@ namespace {
     }
   };
 
-}  // namespace
-
-// Utilities to reduce main() complexity
-namespace {
-  // These used to be private copies of the bodies in tools/display_helper_paths.h.
-  // A copy that drifts can send the helper to a different state directory. They
-  // had already drifted: this helper's compute_log_dir returned the
-  // first existing candidate without probing it, so it could settle on a
-  // %PROGRAMDATA%\Caracal created by a SYSTEM-run helper that the current user
-  // cannot write to, and never fall through to %APPDATA%. The header owns them now.
-  using display_helper_paths::compute_install_data_dir;
   using display_helper_paths::compute_log_dir;
   using display_helper_paths::compute_snapshot_dir;
   using display_helper_paths::ensure_single_instance;
-  using display_helper_paths::executable_config_search_roots;
   using display_helper_paths::hide_console_window;
   using display_helper_paths::make_snapshot_paths;
   using display_helper_paths::SnapshotPaths;
@@ -4442,28 +3433,7 @@ namespace {
       settings->Release();
     }
 
-    std::wstring username = query_session_account(active_session_id);
-
-    if (username.empty()) {
-      DWORD sam_required = 0;
-      if (!GetUserNameExW(NameSamCompatible, nullptr, &sam_required) && GetLastError() == ERROR_MORE_DATA && sam_required > 0) {
-        std::wstring sam_name;
-        sam_name.resize(sam_required);
-        DWORD sam_size = sam_required;
-        if (GetUserNameExW(NameSamCompatible, sam_name.data(), &sam_size)) {
-          sam_name.resize(sam_size);
-          username = std::move(sam_name);
-        }
-      }
-    }
-
-    if (username.empty()) {
-      wchar_t fallback[UNLEN + 1] = {0};
-      DWORD fallback_len = UNLEN + 1;
-      if (GetUserNameW(fallback, &fallback_len) && fallback_len > 0) {
-        username.assign(fallback);
-      }
-    }
+    const std::wstring username = restore_task_username(active_session_id);
 
     bool has_username = !username.empty();
     if (has_username) {
@@ -4645,28 +3615,7 @@ namespace {
     }
 
     const DWORD active_session_id = WTSGetActiveConsoleSessionId();
-    std::wstring username = query_session_account(active_session_id);
-
-    if (username.empty()) {
-      DWORD sam_required = 0;
-      if (!GetUserNameExW(NameSamCompatible, nullptr, &sam_required) && GetLastError() == ERROR_MORE_DATA && sam_required > 0) {
-        std::wstring sam_name;
-        sam_name.resize(sam_required);
-        DWORD sam_size = sam_required;
-        if (GetUserNameExW(NameSamCompatible, sam_name.data(), &sam_size)) {
-          sam_name.resize(sam_size);
-          username = std::move(sam_name);
-        }
-      }
-    }
-
-    if (username.empty()) {
-      wchar_t fallback[UNLEN + 1] = {0};
-      DWORD fallback_len = UNLEN + 1;
-      if (GetUserNameW(fallback, &fallback_len) && fallback_len > 0) {
-        username.assign(fallback);
-      }
-    }
+    const std::wstring username = restore_task_username(active_session_id);
 
     std::vector<std::wstring> task_names;
     task_names.push_back(build_restore_task_name({}));
@@ -4722,30 +3671,12 @@ namespace {
     return false;
   }
 
-  std::vector<std::string> parse_snapshot_exclude_json_node(const nlohmann::json &node) {
+  std::vector<std::string> parse_device_ids(const nlohmann::json &node) {
     std::vector<std::string> ids;
-    const nlohmann::json *arr = &node;
-    nlohmann::json nested;
-    if (node.is_object()) {
-      if (node.contains("exclude_devices")) {
-        nested = node["exclude_devices"];
-        arr = &nested;
-      } else if (node.contains("devices")) {
-        nested = node["devices"];
-        arr = &nested;
-      }
-    }
-    if (!arr->is_array()) {
-      return ids;
-    }
-    for (const auto &el : *arr) {
-      if (el.is_string()) {
-        ids.push_back(el.get<std::string>());
-      } else if (el.is_object()) {
-        if (el.contains("device_id") && el["device_id"].is_string()) {
-          ids.push_back(el["device_id"].get<std::string>());
-        } else if (el.contains("id") && el["id"].is_string()) {
-          ids.push_back(el["id"].get<std::string>());
+    if (node.is_array()) {
+      for (const auto &id : node) {
+        if (id.is_string()) {
+          ids.push_back(id.get<std::string>());
         }
       }
     }
@@ -4753,121 +3684,27 @@ namespace {
   }
 
   std::optional<std::vector<std::string>> parse_snapshot_exclude_payload(std::span<const uint8_t> payload) {
-    if (payload.empty()) {
+    const auto j = nlohmann::json::parse(payload.begin(), payload.end(), nullptr, false);
+    if (j.is_discarded()) {
       return std::nullopt;
     }
-    try {
-      std::string raw(reinterpret_cast<const char *>(payload.data()), payload.size());
-      if (raw.empty()) {
-        return std::vector<std::string> {};
-      }
-      auto j = nlohmann::json::parse(raw, nullptr, false);
-      if (j.is_discarded()) {
-        return std::nullopt;
-      }
-      return parse_snapshot_exclude_json_node(j);
-    } catch (...) {
-      return std::nullopt;
-    }
-  }
-
-  struct RevertOptions {
-    bool prefer_golden_if_current_missing {true};
-    std::optional<bool> always_restore_from_golden;
-  };
-
-  RevertOptions parse_revert_payload(std::span<const uint8_t> payload) {
-    RevertOptions options;
-    if (payload.empty()) {
-      return options;
-    }
-
-    try {
-      std::string raw(reinterpret_cast<const char *>(payload.data()), payload.size());
-      auto j = nlohmann::json::parse(raw, nullptr, false);
-      if (!j.is_object()) {
-        return options;
-      }
-
-      auto it = j.find("sunshine_prefer_golden_if_current_missing");
-      if (it != j.end() && it->is_boolean()) {
-        options.prefer_golden_if_current_missing = it->get<bool>();
-      }
-
-      it = j.find("sunshine_always_restore_from_golden");
-      if (it != j.end() && it->is_boolean()) {
-        options.always_restore_from_golden = it->get<bool>();
-      }
-    } catch (...) {
-    }
-    return options;
+    return parse_device_ids(j);
   }
 
   /**
-   * @brief Load snapshot exclusion devices from caracal_state.json.
+   * @brief The virtual displays the host remembered in caracal_state.json.
    *
-   * This reads the exclusion list that Sunshine persists to the state file,
-   * allowing the display helper to know which devices to exclude without
-   * depending on IPC from Sunshine.
-   *
-   * @param path Path to caracal_state.json
-   * @param ids_out Output vector for device IDs
-   * @return true if loaded successfully, false otherwise
+   * They must never be captured into, or restored from, a saved arrangement. Read
+   * from the file because the helper also runs without a host connected.
    */
-  bool load_caracal_snapshot_exclusions(const std::filesystem::path &path, std::vector<std::string> &ids_out) {
-    ids_out.clear();
-    if (path.empty()) {
-      return false;
+  std::vector<std::string> load_virtual_display_ids(const std::filesystem::path &path) {
+    const auto file = read_file(path);
+    if (!file) {
+      return {};
     }
-    std::error_code ec;
-    if (!std::filesystem::exists(path, ec) || ec) {
-      return false;
-    }
-    try {
-      FILE *f = _wfopen(path.wstring().c_str(), L"rb");
-      if (!f) {
-        return false;
-      }
-      auto guard = std::unique_ptr<FILE, int (*)(FILE *)>(f, fclose);
-      std::string data;
-      char buf[4096];
-      while (size_t n = fread(buf, 1, sizeof(buf), f)) {
-        data.append(buf, n);
-      }
-      auto j = nlohmann::json::parse(data, nullptr, false);
-      if (j.is_discarded()) {
-        return false;
-      }
-      // caracal_state.json format:
-      // { "root": { "snapshot_exclude_devices": [...], "virtual_display_devices": [...] } }
-      // Sunshine-managed virtual display ids are merged into the exclusions so they are
-      // never captured into (or restored from) display baselines.
-      if (j.is_object() && j.contains("root")) {
-        const auto &root = j["root"];
-        if (!root.is_object()) {
-          return false;
-        }
-        bool found = false;
-        if (root.contains("snapshot_exclude_devices")) {
-          ids_out = parse_snapshot_exclude_json_node(root["snapshot_exclude_devices"]);
-          found = !ids_out.empty() || root["snapshot_exclude_devices"].is_array();
-        }
-        if (root.contains("virtual_display_devices")) {
-          auto virtual_ids = parse_snapshot_exclude_json_node(root["virtual_display_devices"]);
-          for (auto &id : virtual_ids) {
-            if (std::find(ids_out.begin(), ids_out.end(), id) == ids_out.end()) {
-              ids_out.push_back(std::move(id));
-            }
-          }
-          found = found || !ids_out.empty();
-        }
-        return found;
-      }
-    } catch (const std::exception &e) {
-      BOOST_LOG(warning) << "Failed to parse caracal_state.json for snapshot exclusions: " << e.what();
-    } catch (...) {
-    }
-    return false;
+    const auto j = nlohmann::json::parse(*file, nullptr, false);
+    const nlohmann::json::json_pointer key("/root/virtual_display_devices");
+    return j.contains(key) ? parse_device_ids(j.at(key)) : std::vector<std::string> {};
   }
 
   bool handle_apply(ServiceState &state, std::span<const uint8_t> payload, std::string &error_msg) {
@@ -4879,7 +3716,6 @@ namespace {
     state.exit_after_revert.store(false, std::memory_order_release);
 
     std::string json(reinterpret_cast<const char *>(payload.data()), payload.size());
-    bool wa_hdr_toggle = false;
     std::optional<std::string> requested_virtual_layout;
     std::vector<std::pair<std::string, display_device::Point>> monitor_position_overrides;
     std::vector<std::pair<std::string, std::pair<unsigned int, unsigned int>>> refresh_rate_overrides;
@@ -4889,13 +3725,6 @@ namespace {
     try {
       auto j = nlohmann::json::parse(json);
       if (j.is_object()) {
-        // Older Caracal builds add a correlation token to APPLY. Ignore it so
-        // upgrades from a running host can still use the current helper.
-        j.erase("sunshine_apply_id");
-        if (j.contains("wa_hdr_toggle")) {
-          wa_hdr_toggle = j["wa_hdr_toggle"].get<bool>();
-          j.erase("wa_hdr_toggle");
-        }
         if (j.contains("sunshine_virtual_layout") && j["sunshine_virtual_layout"].is_string()) {
           requested_virtual_layout = j["sunshine_virtual_layout"].get<std::string>();
           j.erase("sunshine_virtual_layout");
@@ -4919,7 +3748,7 @@ namespace {
           j.erase("sunshine_monitor_positions");
         }
         if (j.contains("sunshine_snapshot_exclude_devices")) {
-          snapshot_exclude_devices = parse_snapshot_exclude_json_node(j["sunshine_snapshot_exclude_devices"]);
+          snapshot_exclude_devices = parse_device_ids(j["sunshine_snapshot_exclude_devices"]);
           j.erase("sunshine_snapshot_exclude_devices");
         }
         if (j.contains("sunshine_topology") && j["sunshine_topology"].is_array()) {
@@ -4943,10 +3772,6 @@ namespace {
             sunshine_topology = std::move(topo);
           }
           j.erase("sunshine_topology");
-        }
-        if (j.contains("sunshine_always_restore_from_golden") && j["sunshine_always_restore_from_golden"].is_boolean()) {
-          state.always_restore_from_golden.store(j["sunshine_always_restore_from_golden"].get<bool>(), std::memory_order_release);
-          j.erase("sunshine_always_restore_from_golden");
         }
         if (j.contains("sunshine_restore_on_disconnect") && j["sunshine_restore_on_disconnect"].is_boolean()) {
           state.restore_on_disconnect.store(j["sunshine_restore_on_disconnect"].get<bool>(), std::memory_order_release);
@@ -5005,7 +3830,6 @@ namespace {
         BOOST_LOG(warning) << "Display helper: pre-apply baseline capture failed; REVERT may have nothing to restore.";
       }
     }
-    state.retry_revert_on_topology.store(false, std::memory_order_release);
     state.exit_after_revert.store(false, std::memory_order_release);
 
     bool validated = state.controller.soft_test_display_settings(cfg, sunshine_topology);
@@ -5056,11 +3880,9 @@ namespace {
         BOOST_LOG(warning) << "Display helper: synchronous verification failed; scheduling async fallback.";
       }
 
-      state.retry_apply_on_topology.store(false, std::memory_order_release);
       state.schedule_post_apply_tasks(
         false,
         std::nullopt,
-        wa_hdr_toggle,
         requested_virtual_layout,
         std::move(monitor_position_overrides),
         std::move(refresh_rate_overrides),
@@ -5075,21 +3897,13 @@ namespace {
     return true;
   }
 
-  void handle_revert(ServiceState &state, std::atomic<bool> &running, std::span<const uint8_t> payload) {
-    const auto revert_options = parse_revert_payload(payload);
-    BOOST_LOG(info) << "REVERT command received - initiating display settings restoration"
-                    << (revert_options.prefer_golden_if_current_missing ? " (prefer golden if current missing)." : ".");
-    state.retry_apply_on_topology.store(false, std::memory_order_release);
+  void handle_revert(ServiceState &state) {
+    BOOST_LOG(info) << "REVERT command received - initiating display settings restoration.";
     state.cancel_delayed_reapply();
     state.cancel_post_apply_tasks();
     state.direct_revert_bypass_grace.store(true, std::memory_order_release);
     state.exit_after_revert.store(true, std::memory_order_release);
-    state.reset_golden_restore_request_tracking();
     state.restore_requested.store(true, std::memory_order_release);
-    if (revert_options.always_restore_from_golden.has_value()) {
-      state.always_restore_from_golden.store(*revert_options.always_restore_from_golden, std::memory_order_release);
-    }
-    state.prefer_golden_if_current_missing.store(revert_options.prefer_golden_if_current_missing, std::memory_order_release);
     state.restore_origin_epoch.store(state.current_connection_epoch(), std::memory_order_release);
 
     // Give Sunshine a short window to immediately start a new session and DISARM,
@@ -5102,16 +3916,8 @@ namespace {
     if (auto exclusions = parse_snapshot_exclude_payload(payload)) {
       state.controller.set_snapshot_exclusions(*exclusions);
     }
-    if (type == MsgType::ExportGolden) {
-      const bool saved = state.save_snapshot_with_retry(state.golden_path, "export-golden");
-      if (saved) {
-        state.clear_golden_restore_status("snapshot exported");
-      }
-      BOOST_LOG(info) << "Export golden restore snapshot result=" << (saved ? "true" : "false");
-    } else if (type == MsgType::Reset) {
+    if (type == MsgType::Reset) {
       (void) state.controller.reset_persistence();
-      state.retry_apply_on_topology.store(false, std::memory_order_release);
-      state.retry_revert_on_topology.store(false, std::memory_order_release);
     } else if (type == MsgType::Disarm) {
       if (state.restore_requested.load(std::memory_order_acquire) &&
           state.restore_attempted_unconfirmed.load(std::memory_order_acquire)) {
@@ -5172,7 +3978,7 @@ namespace {
     }
   }
 
-  void handle_frame(ServiceState &state, platf::dxgi::AsyncNamedPipe &async_pipe, MsgType type, std::span<const uint8_t> payload, std::atomic<bool> &running) {
+  void handle_frame(ServiceState &state, platf::dxgi::AsyncNamedPipe &async_pipe, MsgType type, std::span<const uint8_t> payload) {
     if (type == MsgType::Apply) {
       // Acknowledge receipt before touching the display stack. handle_apply() below is
       // unbounded: SDC_VALIDATE, recover_display_stack(), scheduled task registration and
@@ -5191,9 +3997,7 @@ namespace {
       }
       send_framed_content(async_pipe, MsgType::ApplyResult, result_payload);
     } else if (type == MsgType::Revert) {
-      handle_revert(state, running, payload);
-    } else if (type == MsgType::Stop) {
-      running.store(false, std::memory_order_release);
+      handle_revert(state);
     } else {
       handle_misc(state, async_pipe, type, payload);
     }
@@ -5209,7 +4013,6 @@ namespace {
       return state.is_connection_epoch_current(connection_epoch);
     };
     // Pipe broken -> Sunshine might have crashed. Begin autonomous restore.
-    state.retry_apply_on_topology.store(false, std::memory_order_release);
     state.cancel_delayed_reapply();
     const bool potentially_modified = state.last_cfg.has_value() ||
                                       state.exit_after_revert.load(std::memory_order_acquire);
@@ -5257,14 +4060,13 @@ namespace {
 
     BOOST_LOG(info) << "Client disconnected; entering restore polling loop (3s interval) until successful.";
     state.exit_after_revert.store(true, std::memory_order_release);
-    state.reset_golden_restore_request_tracking();
     state.restore_requested.store(true, std::memory_order_release);
     state.restore_origin_epoch.store(connection_epoch, std::memory_order_release);
     state.arm_restore_grace(5000ms, "disconnect");
     state.ensure_restore_polling(ServiceState::RestoreWindow::Primary);
   }
 
-  void process_incoming_frame(ServiceState &state, platf::dxgi::AsyncNamedPipe &async_pipe, std::span<const uint8_t> frame, std::atomic<bool> &running) {
+  void process_incoming_frame(ServiceState &state, platf::dxgi::AsyncNamedPipe &async_pipe, std::span<const uint8_t> frame) {
     if (frame.empty()) {
       return;
     }
@@ -5288,21 +4090,70 @@ namespace {
       type = static_cast<MsgType>(frame[0]);
       payload = frame.subspan(1);
     }
-    handle_frame(state, async_pipe, type, payload, running);
+    handle_frame(state, async_pipe, type, payload);
+  }
+
+  /**
+   * @brief Copy the first valid snapshot found under the search roots to its active path.
+   *
+   * @param state Service state whose controller validates the snapshot.
+   * @param roots Folders that may hold a snapshot, in order of preference.
+   * @param snapshot Which of a folder's snapshots to look for.
+   * @param active_path Where this run keeps that snapshot.
+   * @return Path the snapshot was found at, or nothing.
+   */
+  template<class Roots>
+  std::optional<std::filesystem::path> adopt_snapshot(
+    ServiceState &state,
+    const Roots &roots,
+    std::filesystem::path SnapshotPaths::*snapshot,
+    const std::filesystem::path &active_path
+  ) {
+    for (const auto &root : roots) {
+      const auto found = make_snapshot_paths(root).*snapshot;
+      if (!validate_session_snapshot(state, found)) {
+        continue;
+      }
+      if (found != active_path) {
+        std::error_code ec;
+        std::filesystem::create_directories(active_path.parent_path(), ec);
+        std::filesystem::copy_file(found, active_path, std::filesystem::copy_options::overwrite_existing, ec);
+      }
+      return found;
+    }
+    return std::nullopt;
+  }
+
+  /// Pick up the exclusions and snapshots an earlier run of the helper left behind.
+  void load_saved_state(ServiceState &state) {
+    const auto active = make_snapshot_paths(compute_snapshot_dir());
+    const auto roots = snapshot_search_roots();
+    state.session_current_path = active.session_current;
+    state.session_previous_path = active.session_previous;
+
+    for (const auto &root : roots) {
+      const auto state_file = root / L"caracal_state.json";
+      if (const auto exclusions = load_virtual_display_ids(state_file); !exclusions.empty()) {
+        BOOST_LOG(info) << "Loaded snapshot exclusions from caracal_state.json (" << exclusions.size()
+                        << ") at " << state_file.string();
+        state.controller.set_snapshot_exclusions(exclusions);
+        break;
+      }
+    }
+
+    if (const auto found = adopt_snapshot(state, roots, &SnapshotPaths::session_current, active.session_current)) {
+      state.session_saved.store(true, std::memory_order_release);
+      BOOST_LOG(info) << "Existing current session snapshot detected; will preserve until confirmed restore: "
+                      << found->string();
+    }
+    (void) adopt_snapshot(state, roots, &SnapshotPaths::session_previous, active.session_previous);
   }
 }  // namespace
 
-int run_legacy_helper(int argc, char *argv[]) {
-  bool restore_mode = false;
-  if (argc > 1) {
-    for (int i = 1; i < argc; ++i) {
-      if (std::strcmp(argv[i], "--restore") == 0) {
-        restore_mode = true;
-      } else if (std::strcmp(argv[i], "--no-startup-restore") == 0) {
-        BOOST_LOG(info) << "--no-startup-restore is deprecated and ignored.";
-      }
-    }
-  }
+int main(int argc, char *argv[]) {
+  const bool restore_mode = std::any_of(argv + 1, argv + argc, [](const char *arg) {
+    return std::strcmp(arg, "--restore") == 0;
+  });
 
   if (restore_mode) {
     FreeConsole();
@@ -5315,75 +4166,18 @@ int run_legacy_helper(int argc, char *argv[]) {
   }
 
   const auto logdir = compute_log_dir();
-  const auto snapshot_dir = compute_snapshot_dir();
   const auto logfile = (logdir / L"caracal_display_helper.log");
-  const auto active_snapshots = make_snapshot_paths(snapshot_dir);
-  const auto search_roots = snapshot_search_roots();
   auto _log_guard = logging::init(2 /*info*/, logfile);
 
   if (restore_mode) {
     BOOST_LOG(info) << "Display helper started in restore mode (--restore flag)";
     dd_log_bridge().install();
     ServiceState state;
-    state.golden_path = active_snapshots.golden;
-    state.golden_status_path = active_snapshots.golden_status;
-    state.session_current_path = active_snapshots.session_current;
-    state.session_previous_path = active_snapshots.session_previous;
-    {
-      // Load snapshot exclusions from caracal_state.json (source of truth from Sunshine).
-      std::vector<std::string> persisted;
-      for (const auto &root : search_roots) {
-        const auto caracal_state_file = root / L"caracal_state.json";
-        if (load_caracal_snapshot_exclusions(caracal_state_file, persisted)) {
-          BOOST_LOG(info) << "Loaded snapshot exclusions from caracal_state.json (" << persisted.size()
-                          << ") at " << caracal_state_file.string();
-          state.controller.set_snapshot_exclusions(persisted);
-          break;
-        }
-      }
-    }
-
-    {
-      for (const auto &root : search_roots) {
-        auto paths = make_snapshot_paths(root);
-        std::error_code ec_cur;
-        const bool cur_exists = std::filesystem::exists(paths.session_current, ec_cur);
-        if (cur_exists && !ec_cur) {
-          if (validate_session_snapshot(state, paths.session_current)) {
-            state.session_saved.store(true, std::memory_order_release);
-            BOOST_LOG(info) << "Existing current session snapshot detected; will preserve until confirmed restore: "
-                            << paths.session_current.string();
-            if (paths.session_current != state.session_current_path) {
-              std::error_code ec_copy;
-              std::filesystem::create_directories(state.session_current_path.parent_path(), ec_copy);
-              std::filesystem::copy_file(paths.session_current, state.session_current_path, std::filesystem::copy_options::overwrite_existing, ec_copy);
-            }
-            break;
-          }
-        }
-      }
-    }
-    {
-      for (const auto &root : search_roots) {
-        auto paths = make_snapshot_paths(root);
-        std::error_code ec_prev_check;
-        if (std::filesystem::exists(paths.session_previous, ec_prev_check) && !ec_prev_check) {
-          if (validate_session_snapshot(state, paths.session_previous)) {
-            if (paths.session_previous != state.session_previous_path) {
-              std::error_code ec_copy;
-              std::filesystem::create_directories(state.session_previous_path.parent_path(), ec_copy);
-              std::filesystem::copy_file(paths.session_previous, state.session_previous_path, std::filesystem::copy_options::overwrite_existing, ec_copy);
-            }
-            break;
-          }
-        }
-      }
-    }
+    load_saved_state(state);
 
     std::atomic<bool> running {true};
     state.running_flag = &running;
     state.exit_after_revert.store(true, std::memory_order_release);
-    state.reset_golden_restore_request_tracking();
     state.restore_requested.store(true, std::memory_order_release);
     state.restore_origin_epoch.store(0, std::memory_order_release);
 
@@ -5401,61 +4195,7 @@ int run_legacy_helper(int argc, char *argv[]) {
   platf::dxgi::FramedPipeFactory pipe_factory(std::make_unique<platf::dxgi::AnonymousPipeFactory>());
   dd_log_bridge().install();
   ServiceState state;
-  // Suppression of startup restore is deprecated; REVERTs are always allowed.
-  state.golden_path = active_snapshots.golden;
-  state.golden_status_path = active_snapshots.golden_status;
-  state.session_current_path = active_snapshots.session_current;
-  state.session_previous_path = active_snapshots.session_previous;
-  {
-    // Load snapshot exclusions from caracal_state.json (source of truth from Sunshine).
-    std::vector<std::string> persisted;
-    for (const auto &root : search_roots) {
-      const auto caracal_state_file = root / L"caracal_state.json";
-      if (load_caracal_snapshot_exclusions(caracal_state_file, persisted)) {
-        BOOST_LOG(info) << "Loaded snapshot exclusions from caracal_state.json (" << persisted.size()
-                        << ") at " << caracal_state_file.string();
-        state.controller.set_snapshot_exclusions(persisted);
-        break;
-      }
-    }
-  }
-  {
-    for (const auto &root : search_roots) {
-      auto paths = make_snapshot_paths(root);
-      std::error_code ec_cur;
-      const bool cur_exists = std::filesystem::exists(paths.session_current, ec_cur);
-      if (cur_exists && !ec_cur) {
-        if (validate_session_snapshot(state, paths.session_current)) {
-          state.session_saved.store(true, std::memory_order_release);
-          BOOST_LOG(info) << "Existing current session snapshot detected; will preserve until confirmed restore: "
-                          << paths.session_current.string();
-          if (paths.session_current != state.session_current_path) {
-            std::error_code ec_copy;
-            std::filesystem::create_directories(state.session_current_path.parent_path(), ec_copy);
-            std::filesystem::copy_file(paths.session_current, state.session_current_path, std::filesystem::copy_options::overwrite_existing, ec_copy);
-          }
-          break;
-        }
-      }
-    }
-  }
-  {
-    for (const auto &root : search_roots) {
-      auto paths = make_snapshot_paths(root);
-      std::error_code ec_prev_check;
-      if (std::filesystem::exists(paths.session_previous, ec_prev_check) && !ec_prev_check) {
-        if (validate_session_snapshot(state, paths.session_previous)) {
-          if (paths.session_previous != state.session_previous_path) {
-            std::error_code ec_copy;
-            std::filesystem::create_directories(state.session_previous_path.parent_path(), ec_copy);
-            std::filesystem::copy_file(paths.session_previous, state.session_previous_path, std::filesystem::copy_options::overwrite_existing, ec_copy);
-          }
-          break;
-        }
-      }
-    }
-  }
-  // Topology-based retries disabled; no watcher needed anymore.
+  load_saved_state(state);
 
   std::atomic<bool> running {true};
   state.running_flag = &running;
@@ -5540,7 +4280,7 @@ int run_legacy_helper(int argc, char *argv[]) {
           }
           if (!next.empty()) {
             try {
-              process_incoming_frame(state, pipe, next, running);
+              process_incoming_frame(state, pipe, next);
             } catch (const std::exception &ex) {
               BOOST_LOG(error) << "IPC framing error in command worker: " << ex.what();
             }

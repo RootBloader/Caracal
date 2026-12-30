@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using Caracal.App.Config;
+using static Caracal.App.PageParts;
 
 namespace Caracal.App;
 
@@ -36,16 +37,11 @@ public sealed class DevicesPanel(
     /// length means the refusal is never the first the user hears of it.</summary>
     private const int MaxNameLength = 64;
 
-    private static T Res<T>(string key)
-    {
-        return (T)Application.Current.Resources[key];
-    }
-
     public UIElement Build()
     {
         if (session.DevicesError is { Length: > 0 } error)
         {
-            return ErrorRow(error);
+            return ErrorRow("Couldn't read the device list.", error);
         }
 
         var root = new StackPanel();
@@ -54,7 +50,7 @@ public sealed class DevicesPanel(
         {
             foreach (var device in session.Devices)
             {
-                root.Children.Add(Hairline());
+                root.Children.Add(Divider());
                 root.Children.Add(DeviceRow(device));
             }
         }
@@ -245,34 +241,4 @@ public sealed class DevicesPanel(
         }
         return parts.Count > 0 ? string.Join(" · ", parts) : "Paired";
     }
-
-    private static UIElement Hairline()
-    {
-        return new Border
-        {
-            Height = 1,
-            Background = Res<SolidColorBrush>("HairlineBrush"),
-            Margin = new Thickness(12, 0, 0, 0),
-        };
-    }
-
-    private static UIElement ErrorRow(string message)
-    {
-        var panel = new StackPanel { Margin = new Thickness(12, 7, 12, 7) };
-        panel.Children.Add(new TextBlock
-        {
-            Text = "Couldn't read the device list.",
-            Style = Res<Style>("FactLabelText"),
-        });
-        panel.Children.Add(new TextBlock
-        {
-            Text = message,
-            FontSize = 9,
-            Foreground = Res<SolidColorBrush>("RedBrush"),
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 2, 0, 0),
-        });
-        return panel;
-    }
-
 }

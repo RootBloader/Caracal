@@ -369,10 +369,6 @@ namespace platf::dxgi {
     return handshake_client(std::move(first_pipe));
   }
 
-  void AnonymousPipeFactory::set_security_descriptor_builder(NamedPipeFactory::SecurityDescriptorBuilder builder) {
-    _pipe_factory.set_security_descriptor_builder(std::move(builder));
-  }
-
   class PrefetchedPipe: public INamedPipe {
   public:
     PrefetchedPipe(std::unique_ptr<INamedPipe> inner, std::vector<uint8_t> prebuffer):
@@ -401,25 +397,6 @@ namespace platf::dxgi {
       }
 
       return _inner->receive(dst, bytesRead, timeout_ms);
-    }
-
-    PipeResult receive_latest(std::span<uint8_t> dst, size_t &bytesRead, int timeout_ms) override {
-      if (!_inner) {
-        bytesRead = 0;
-        return PipeResult::Disconnected;
-      }
-
-      if (_cursor < _buffer.size()) {
-        const size_t remaining = _buffer.size() - _cursor;
-        const size_t to_copy = std::min(remaining, dst.size());
-        const size_t start = _buffer.size() - to_copy;
-        std::memcpy(dst.data(), _buffer.data() + start, to_copy);
-        _cursor = _buffer.size();
-        bytesRead = to_copy;
-        return PipeResult::Success;
-      }
-
-      return _inner->receive_latest(dst, bytesRead, timeout_ms);
     }
 
     void wait_for_client_connection(int milliseconds) override {
@@ -461,13 +438,6 @@ namespace platf::dxgi {
       bytesRead = 0;
       auto *pipe = active_pipe();
       return pipe ? pipe->receive(dst, bytesRead, timeout_ms) : PipeResult::Disconnected;
-    }
-
-    PipeResult receive_latest(std::span<uint8_t> dst, size_t &bytesRead, int timeout_ms) override {
-      maybe_handshake();
-      bytesRead = 0;
-      auto *pipe = active_pipe();
-      return pipe ? pipe->receive_latest(dst, bytesRead, timeout_ms) : PipeResult::Disconnected;
     }
 
     void wait_for_client_connection(int milliseconds) override {
@@ -650,152 +620,6 @@ namespace platf::dxgi {
       return std::make_unique<AnonymousServerPipe>(std::move(control_pipe), factory);
     }
   }  // namespace
-
-  std::unique_ptr<INamedPipe> AnonymousPipeFactory::handshake_server(std::unique_ptr<INamedPipe> pipe) {
-    std::string pipe_name = generate_guid();
-
-    if (!send_handshake_message(pipe, pipe_name)) {
-      return nullptr;
-    }
-
-    std::vector<uint8_t> buffered;
-    const auto ack_result = wait_for_handshake_ack(pipe, buffered);
-
-    if (ack_result == HandshakeAckResult::Failed) {
-      return nullptr;
-    }
-
-    if (ack_result == HandshakeAckResult::Fallback) {
-      BOOST_LOG(warning)
-        << "Anonymous handshake: ACK not received; falling back to legacy named pipe communication.";
-      return std::make_unique<PrefetchedPipe>(std::move(pipe), std::move(buffered));
-    }
-
-    auto dataPipe = _pipe_factory.create_server(pipe_name);
-    if (!dataPipe) {
-      BOOST_LOG(warning) << "Anonymous handshake: failed to create data pipe; using control pipe.";
-      if (!buffered.empty()) {
-        return std::make_unique<PrefetchedPipe>(std::move(pipe), std::move(buffered));
-      }
-      return pipe;
-    }
-
-    dataPipe->wait_for_client_connection(0);
-    if (!dataPipe->is_connected()) {
-      BOOST_LOG(warning) << "Anonymous handshake: client did not connect to data pipe; using control pipe.";
-      if (!buffered.empty()) {
-        return std::make_unique<PrefetchedPipe>(std::move(pipe), std::move(buffered));
-      }
-      return pipe;
-    }
-
-    if (!buffered.empty()) {
-      BOOST_LOG(warning) << "Discarding " << buffered.size()
-                         << " byte(s) received alongside handshake ACK.";
-    }
-
-    pipe->disconnect();
-    return dataPipe;
-  }
-
-  bool AnonymousPipeFactory::send_handshake_message(std::unique_ptr<INamedPipe> &pipe, const std::string &pipe_name) const {
-    std::wstring wpipe_name = utf8_to_wide(pipe_name);
-
-    AnonConnectMsg message {};
-    wcsncpy_s(message.pipe_name, wpipe_name.c_str(), _TRUNCATE);
-
-    auto bytes = std::span<const uint8_t>(
-      reinterpret_cast<const uint8_t *>(&message),
-      sizeof(message)
-    );
-
-    // Wait for control client to connect (match Playnite connector's 10s timeout with margin)
-    pipe->wait_for_client_connection(15000);
-
-    if (!pipe->is_connected()) {
-      BOOST_LOG(error) << "Client did not connect to pipe instance within the specified timeout. Disconnecting server pipe.";
-      pipe->disconnect();
-      return false;
-    }
-    BOOST_LOG(debug) << "Anonymous handshake: control client connected; sending data-pipe name (" << sizeof(message) << " bytes)";
-    if (!pipe->send(bytes, 5000)) {
-      BOOST_LOG(error) << "Failed to send handshake message to client";
-      pipe->disconnect();
-      return false;
-    }
-    BOOST_LOG(debug) << "Anonymous handshake: control message sent";
-
-    return true;
-  }
-
-  AnonymousPipeFactory::HandshakeAckResult AnonymousPipeFactory::wait_for_handshake_ack(
-    std::unique_ptr<INamedPipe> &pipe,
-    std::vector<uint8_t> &buffered
-  ) const {
-    using enum platf::dxgi::PipeResult;
-    buffered.clear();
-
-    std::array<uint8_t, 64> chunk {};
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1200);
-
-    while (std::chrono::steady_clock::now() < deadline) {
-      size_t bytes_read = 0;
-      const PipeResult result = pipe->receive(chunk, bytes_read, 1000);
-
-      if (result == Success) {
-        if (bytes_read == 0) {
-          continue;
-        }
-        buffered.insert(buffered.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(bytes_read));
-        if (looks_like_framed_payload_header(buffered)) {
-          uint32_t framed_len = 0;
-          std::memcpy(&framed_len, buffered.data(), sizeof(framed_len));
-          BOOST_LOG(debug) << "Handshake ACK missing; framed payload detected (len=" << framed_len
-                           << "). Falling back to control pipe.";
-          return HandshakeAckResult::Fallback;
-        }
-
-        if (!buffered.empty() && buffered[0] == ACK_MSG) {
-          // ACK is a single byte and can collide with framed payload headers when reads are split.
-          // Do a non-blocking poll for more bytes so we can classify framed traffic correctly.
-          if (buffered.size() < sizeof(uint32_t)) {
-            size_t peek_read = 0;
-            const PipeResult peek = pipe->receive(chunk, peek_read, 10);
-            if (peek == Success && peek_read > 0) {
-              buffered.insert(buffered.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(peek_read));
-              continue;
-            }
-            if (peek == BrokenPipe || peek == Error || peek == Disconnected) {
-              return HandshakeAckResult::Failed;
-            }
-          }
-          BOOST_LOG(debug) << "Handshake ACK received (buffered=" << buffered.size() << ')';
-          buffered.erase(buffered.begin());
-          return HandshakeAckResult::Acked;
-        }
-
-        if (buffered.size() > kMaxHandshakePrefetchBytes) {
-          BOOST_LOG(warning) << "Handshake ACK wait buffer exceeded 64KiB; assuming legacy fallback.";
-          return HandshakeAckResult::Fallback;
-        }
-        continue;
-      }
-
-      if (result == BrokenPipe || result == Error || result == Disconnected) {
-        BOOST_LOG(error) << "Pipe error during handshake ACK wait";
-        return HandshakeAckResult::Failed;
-      }
-    }
-
-    if (!buffered.empty()) {
-      BOOST_LOG(warning) << "Handshake ACK not observed; treating " << buffered.size()
-                         << " buffered byte(s) as legacy pipeline data.";
-      return HandshakeAckResult::Fallback;
-    }
-
-    BOOST_LOG(debug) << "Handshake ACK not observed within deadline; using control pipe directly.";
-    return HandshakeAckResult::Fallback;
-  }
 
   std::unique_ptr<INamedPipe> AnonymousPipeFactory::handshake_client(std::unique_ptr<INamedPipe> pipe) {
     AnonConnectMsg msg {};
@@ -1044,31 +868,6 @@ namespace platf::dxgi {
     }
   }
 
-  PipeResult WinPipe::receive_latest(std::span<uint8_t> dst, size_t &bytesRead, int timeout_ms) {
-    PipeResult result = receive(dst, bytesRead, timeout_ms);
-    if (result != PipeResult::Success) {
-      return result;
-    }
-
-    size_t lastBytesRead = bytesRead;
-    PipeResult lastResult = result;
-    while (true) {
-      size_t tempBytesRead = 0;
-      PipeResult next = receive(dst, tempBytesRead, 0);
-      if (next == PipeResult::Success) {
-        lastBytesRead = tempBytesRead;
-        lastResult = next;
-      } else if (next == PipeResult::Timeout) {
-        break;
-      } else {
-        // If we get an error, broken pipe, or disconnected, return immediately
-        return next;
-      }
-    }
-    bytesRead = lastBytesRead;
-    return lastResult;
-  }
-
   PipeResult WinPipe::handle_receive_error(io_context &ctx, int timeout_ms, std::span<uint8_t> dst, size_t &bytesRead) {
     DWORD err = GetLastError();
     if (err == ERROR_IO_PENDING) {
@@ -1225,84 +1024,6 @@ namespace platf::dxgi {
 
   bool WinPipe::is_connected() {
     return _connected.load(std::memory_order_acquire);
-  }
-
-  void WinPipe::flush_buffers() {
-    if (_pipe) {
-      FlushFileBuffers(_pipe.get());
-    }
-  }
-
-  bool WinPipe::write_blocking(std::span<const uint8_t> bytes) {
-    if (!_pipe || !_connected.load(std::memory_order_acquire)) {
-      return false;
-    }
-    DWORD written = 0;
-    BOOL ok = WriteFile(_pipe.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
-    if (!ok) {
-      DWORD err = GetLastError();
-      BOOST_LOG(error) << "WinPipe::write_blocking failed, error=" << err;
-      return false;
-    }
-    return written == bytes.size();
-  }
-
-  bool WinPipe::get_client_process_id(DWORD &pid) {
-    pid = 0;
-    if (!_is_server || !_pipe) {
-      return false;
-    }
-    ULONG upid = 0;
-    if (!GetNamedPipeClientProcessId(_pipe.get(), &upid)) {
-      return false;
-    }
-    pid = static_cast<DWORD>(upid);
-    return true;
-  }
-
-  bool WinPipe::get_client_user_sid_string(std::wstring &sid_str) {
-    sid_str.clear();
-    if (!_is_server || !_pipe) {
-      return false;
-    }
-
-    ULONG upid = 0;
-    if (!GetNamedPipeClientProcessId(_pipe.get(), &upid)) {
-      return false;
-    }
-
-    winrt::handle hProc {OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(upid))};
-    if (!hProc) {
-      return false;
-    }
-
-    HANDLE hToken = nullptr;
-    if (!OpenProcessToken(hProc.get(), TOKEN_QUERY, &hToken)) {
-      return false;
-    }
-    auto token_guard = util::fail_guard([&]() {
-      if (hToken) {
-        CloseHandle(hToken);
-      }
-    });
-
-    DWORD len = 0;
-    GetTokenInformation(hToken, TokenUser, nullptr, 0, &len);
-    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
-      return false;
-    }
-    auto buf = std::make_unique<uint8_t[]>(len);
-    auto tu = reinterpret_cast<TOKEN_USER *>(buf.get());
-    if (!GetTokenInformation(hToken, TokenUser, tu, len, &len)) {
-      return false;
-    }
-    LPWSTR sidW = nullptr;
-    if (!ConvertSidToStringSidW(tu->User.Sid, &sidW)) {
-      return false;
-    }
-    sid_str.assign(sidW);
-    LocalFree(sidW);
-    return true;
   }
 
   AsyncNamedPipe::AsyncNamedPipe(std::unique_ptr<INamedPipe> pipe):
@@ -1594,30 +1315,6 @@ namespace platf::dxgi {
     }
   }
 
-  PipeResult FramedPipe::receive_latest(std::span<uint8_t> dst, size_t &bytesRead, int timeout_ms) {
-    size_t lastBytes = 0;
-    PipeResult last = receive(dst, lastBytes, timeout_ms);
-    if (last != PipeResult::Success) {
-      bytesRead = 0;
-      return last;
-    }
-    for (;;) {
-      size_t n = 0;
-      auto res = receive(dst, n, 0);
-      if (res == PipeResult::Success) {
-        lastBytes = n;
-        continue;
-      }
-      if (res == PipeResult::Timeout) {
-        break;
-      }
-      bytesRead = lastBytes;
-      return res;
-    }
-    bytesRead = lastBytes;
-    return PipeResult::Success;
-  }
-
   void FramedPipe::wait_for_client_connection(int milliseconds) {
     if (_inner) {
       _inner->wait_for_client_connection(milliseconds);
@@ -1669,12 +1366,6 @@ namespace platf::dxgi {
     bytesRead = 0;
     auto inner = acquire_inner();
     return inner && inner->is_connected() ? inner->receive(dst, bytesRead, timeout_ms) : PipeResult::Disconnected;
-  }
-
-  PipeResult SelfHealingPipe::receive_latest(std::span<uint8_t> dst, size_t &bytesRead, int timeout_ms) {
-    bytesRead = 0;
-    auto inner = acquire_inner();
-    return inner && inner->is_connected() ? inner->receive_latest(dst, bytesRead, timeout_ms) : PipeResult::Disconnected;
   }
 
   void SelfHealingPipe::wait_for_client_connection(int milliseconds) {

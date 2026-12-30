@@ -23,11 +23,6 @@ namespace display_helper_integration::helpers {
     );
 
     /**
-     * @brief Resolve the display configuration resolution that should be used when creating a virtual display.
-     */
-    [[nodiscard]] std::optional<display_device::Resolution> initial_virtual_display_resolution() const;
-
-    /**
      * @brief Parse the source-display configuration used to seed virtual display creation.
      */
     [[nodiscard]] std::optional<display_device::SingleDisplayConfiguration> initial_virtual_display_configuration() const;

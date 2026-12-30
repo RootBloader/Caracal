@@ -26,10 +26,8 @@
          which is what hostfxr reads to start the runtime. -->
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <!-- No ApplicationManifest and no ApplicationIcon: a library has no apphost
-         to attach them to. app.manifest stays in the repo because the host's own
-         resource manifest is written from its text in the next stage, and
-         caracal.ico is already compiled into the host binary by
-         cmake/compile_definitions/windows.cmake. -->
+         to attach them to. cmake/compile_definitions/windows.cmake compiles both
+         into Caracal.exe. -->
     <!-- English satellite assemblies only. The window's own strings are
          English, and the 13 other cultures the WPF and WinForms packages
          carry were 221 files and 16 MB of translated framework messages. -->

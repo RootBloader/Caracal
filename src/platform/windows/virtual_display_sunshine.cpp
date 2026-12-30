@@ -18,8 +18,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <boost/property_tree/json_parser.hpp>
-#include <boost/property_tree/ptree.hpp>
 #include <charconv>
 #include <cctype>
 #include <cfgmgr32.h>
@@ -38,7 +36,6 @@
 #include <dxgi1_6.h>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <highlevelmonitorconfigurationapi.h>
 #include <icm.h>
 #include <iomanip>
@@ -77,59 +74,7 @@ namespace {
   constexpr std::uint32_t TEMPORARY_DISPLAY_NAME_CHARS = sunshine_driver::kDisplayNameChars;
 }  // namespace
 
-namespace VDISPLAY_SUNSHINE {
-  using VDISPLAY::DRIVER_STATUS;
-  using VDISPLAY::VirtualDisplayCreationResult;
-  using VDISPLAY::VirtualDisplayInfo;
-  using VDISPLAY::VirtualDisplayRecoveryParams;
-  using VDISPLAY::ensure_display_result;
-  inline constexpr const char *VIRTUAL_DISPLAY_SELECTION = VDISPLAY::VIRTUAL_DISPLAY_SELECTION;
-
-  void closeVDisplayDevice();
-  DRIVER_STATUS openVDisplayDevice();
-  bool ensure_driver_is_ready();
-  bool startPingThread(std::function<void()> failCb);
-  void setWatchdogFeedingEnabled(bool enable);
-  bool setRenderAdapterByName(const std::wstring &adapterName);
-  bool setRenderAdapterWithMostDedicatedMemory();
-  void ensureVirtualDisplayRegistryDefaults();
-  std::optional<VirtualDisplayCreationResult> createVirtualDisplay(
-    const char *s_client_uid,
-    const char *s_client_name,
-    const char *s_hdr_profile,
-    uint32_t width,
-    uint32_t height,
-    uint32_t fps,
-    const GUID &guid,
-    uint32_t base_fps_millihz = 0,
-    bool framegen_refresh_active = false,
-    int framegen_refresh_multiplier = 1,
-    bool hdr_requested = false,
-    bool allow_pending_enumeration = false,
-    bool replace_existing = true,
-    uint32_t hdr_peak_nits = 0
-  );
-  bool removeVirtualDisplay(const GUID &guid);
-  uint64_t client_uuid_to_virtual_display_id(const GUID &client_guid);
-  bool removeAllVirtualDisplays();
-  std::optional<std::string> resolveVirtualDisplayDeviceId(const std::wstring &display_name);
-  std::optional<std::string> resolveVirtualDisplayDeviceIdForClient(const std::string &client_name);
-  std::optional<std::string> resolveActiveVirtualDisplayDeviceIdForStableId(
-    const std::string &stable_id,
-    const std::string &preferred_output_identifier,
-    const std::string &client_name,
-    bool allow_any_fallback = true
-  );
-  std::optional<std::string> resolveAnyVirtualDisplayDeviceId();
-  bool is_virtual_display_selection(const std::string &output_identifier);
-  bool isVirtualDisplayDriverInstalled();
-  std::vector<VirtualDisplayInfo> enumerateVirtualDisplays();
-  uuid_util::uuid_t persistentVirtualDisplayUuid();
-  bool has_active_physical_display();
-  bool should_auto_enable_virtual_display();
-  ensure_display_result ensure_display();
-  void cleanup_ensure_display(const ensure_display_result &result, bool probe_succeeded, bool allow_temporary_teardown = true);
-
+namespace VDISPLAY {
   enum class RestartCooldownBehavior {
     skip,
     wait,
@@ -380,24 +325,27 @@ namespace VDISPLAY_SUNSHINE {
                        << " native_error=" << native_error << '.';
     }
 
+    template<class Version>
+    void log_protocol_failure(const Version &version) {
+      if (version.status == sunshine_driver::ControlStatus::ProtocolIncompatible &&
+          !sunshine_driver::is_valid_api_namespace(version.value.api_namespace)) {
+        BOOST_LOG(warning) << "Caracal virtual display control protocol namespace mismatch.";
+      } else if (version.status == sunshine_driver::ControlStatus::ProtocolIncompatible) {
+        BOOST_LOG(warning) << "Caracal virtual display control protocol version "
+                           << version.value.major << '.' << version.value.minor << '.' << version.value.patch
+                           << " is incompatible; require "
+                           << REQUIRED_DRIVER_PROTOCOL_MAJOR << '.' << REQUIRED_DRIVER_PROTOCOL_MINOR << "+.";
+      } else {
+        log_control_failure("Caracal virtual display protocol query", version.status, version.native_error);
+      }
+    }
+
     bool check_driver_protocol_compatible(sunshine_driver::ControlClient &client) {
       const auto version = client.query_protocol_version();
       if (!version.ok()) {
-        if (version.status == sunshine_driver::ControlStatus::ProtocolIncompatible &&
-            !sunshine_driver::is_valid_api_namespace(version.value.api_namespace)) {
-          BOOST_LOG(warning) << "Caracal virtual display control protocol namespace mismatch.";
-        } else if (version.status == sunshine_driver::ControlStatus::ProtocolIncompatible) {
-          BOOST_LOG(warning) << "Caracal virtual display control protocol version "
-                             << version.value.major << '.' << version.value.minor << '.' << version.value.patch
-                             << " is incompatible; require "
-                             << REQUIRED_DRIVER_PROTOCOL_MAJOR << '.' << REQUIRED_DRIVER_PROTOCOL_MINOR << "+.";
-        } else {
-          log_control_failure("Caracal virtual display protocol query", version.status, version.native_error);
-        }
-        return false;
+        log_protocol_failure(version);
       }
-
-      return true;
+      return version.ok();
     }
 
     bool query_driver(sunshine_driver::ControlClient &client) {
@@ -1253,169 +1201,17 @@ namespace VDISPLAY_SUNSHINE {
       return upper;
     }
 
-    fs::path default_color_profile_directory() {
-      wchar_t system_root[MAX_PATH] = {};
-      if (GetSystemWindowsDirectoryW(system_root, _countof(system_root)) == 0) {
-        return fs::path(L"C:\\Windows\\System32\\spool\\drivers\\color");
-      }
-      fs::path root(system_root);
-      return root / L"System32" / L"spool" / L"drivers" / L"color";
-    }
+    /// The current user's registry root, empty when it can't be opened.
+    using unique_reg_key_t = std::unique_ptr<std::remove_pointer_t<HKEY>, decltype(&RegCloseKey)>;
 
-    std::wstring normalize_profile_key(std::wstring value) {
-      auto trim = [](std::wstring &inout) {
-        size_t start = 0;
-        while (start < inout.size() && std::iswspace(inout[start])) {
-          ++start;
-        }
-        size_t end = inout.size();
-        while (end > start && std::iswspace(inout[end - 1])) {
-          --end;
-        }
-        if (start > 0 || end < inout.size()) {
-          inout = inout.substr(start, end - start);
-        }
-      };
-
-      trim(value);
-
-      std::wstring upper;
-      upper.reserve(value.size());
-      for (wchar_t ch : value) {
-        upper.push_back(static_cast<wchar_t>(std::towupper(ch)));
-      }
-      return upper;
-    }
-
-    std::mutex g_physical_hdr_profile_restore_mutex;
-    std::unordered_map<std::wstring, std::optional<std::wstring>> g_physical_hdr_profile_restore;
-
-    enum class color_profile_scope_e {
-      current_user,
-      system_wide,
-    };
-
-    const char *color_profile_scope_label(color_profile_scope_e scope) {
-      switch (scope) {
-        case color_profile_scope_e::current_user:
-          return "current_user";
-        case color_profile_scope_e::system_wide:
-          return "system_wide";
-      }
-      return "unknown";
-    }
-
-    struct scoped_reg_key_t {
-      HKEY key = nullptr;
-      bool close = false;
-
-      scoped_reg_key_t() = default;
-
-      scoped_reg_key_t(HKEY k, bool should_close):
-          key(k),
-          close(should_close) {}
-
-      scoped_reg_key_t(const scoped_reg_key_t &) = delete;
-      scoped_reg_key_t &operator=(const scoped_reg_key_t &) = delete;
-
-      scoped_reg_key_t(scoped_reg_key_t &&other) noexcept {
-        key = other.key;
-        close = other.close;
-        other.key = nullptr;
-        other.close = false;
-      }
-
-      scoped_reg_key_t &operator=(scoped_reg_key_t &&other) noexcept {
-        if (this != &other) {
-          if (close && key) {
-            RegCloseKey(key);
-          }
-          key = other.key;
-          close = other.close;
-          other.key = nullptr;
-          other.close = false;
-        }
-        return *this;
-      }
-
-      ~scoped_reg_key_t() {
-        if (close && key) {
-          RegCloseKey(key);
-        }
-      }
-    };
-
-    scoped_reg_key_t open_color_profile_registry_root(color_profile_scope_e scope, REGSAM sam_desired) {
-      if (scope == color_profile_scope_e::system_wide) {
-        return scoped_reg_key_t {HKEY_LOCAL_MACHINE, false};
-      }
-
+    unique_reg_key_t open_current_user_registry(REGSAM sam_desired) {
       HKEY key = nullptr;
       const LSTATUS status = RegOpenCurrentUser(sam_desired, &key);
-      if (status != ERROR_SUCCESS || !key) {
+      if (status != ERROR_SUCCESS) {
         BOOST_LOG(debug) << "HDR profile: RegOpenCurrentUser failed (status=" << status << ").";
-        return scoped_reg_key_t {};
+        key = nullptr;
       }
-      return scoped_reg_key_t {key, true};
-    }
-
-    std::optional<fs::path> find_hdr_profile_by_selection(const std::string &selection_utf8) {
-      if (selection_utf8.empty()) {
-        return std::nullopt;
-      }
-
-      const auto selection_w = platf::from_utf8(selection_utf8);
-      if (selection_w.empty()) {
-        return std::nullopt;
-      }
-
-      const fs::path color_dir = default_color_profile_directory();
-
-      // Only allow selecting a filename in the system color profile directory.
-      const auto selection_name = fs::path(selection_w).filename().wstring();
-      if (selection_name.empty()) {
-        return std::nullopt;
-      }
-
-      const auto normalized = normalize_profile_key(selection_name);
-      if (normalized.empty()) {
-        return std::nullopt;
-      }
-
-      const auto has_extension = selection_name.find(L'.') != std::wstring::npos;
-      const auto make_candidates = [&]() {
-        std::vector<std::wstring> names;
-        names.push_back(selection_name);
-        if (!has_extension) {
-          names.push_back(selection_name + L".icm");
-          names.push_back(selection_name + L".icc");
-        }
-        return names;
-      };
-
-      for (const auto &name : make_candidates()) {
-        fs::path candidate = color_dir / name;
-        std::error_code ec;
-        if (fs::exists(candidate, ec) && fs::is_regular_file(candidate, ec)) {
-          return candidate;
-        }
-      }
-
-      try {
-        for (const auto &entry : fs::directory_iterator(color_dir)) {
-          std::error_code ec;
-          if (!entry.is_regular_file(ec)) {
-            continue;
-          }
-          const auto file_name = entry.path().filename().wstring();
-          if (normalize_profile_key(file_name) == normalized || normalize_profile_key(entry.path().stem().wstring()) == normalized) {
-            return entry.path();
-          }
-        }
-      } catch (...) {
-      }
-
-      return std::nullopt;
+      return unique_reg_key_t {key, &RegCloseKey};
     }
 
     std::optional<std::wstring> primary_gdi_display_name() {
@@ -1496,19 +1292,19 @@ namespace VDISPLAY_SUNSHINE {
     }
 
     // Read the current color profile from registry for a display
-    std::optional<std::wstring> read_color_profile_from_registry(const std::wstring &device_path, color_profile_scope_e scope) {
+    std::optional<std::wstring> read_color_profile_from_registry(const std::wstring &device_path) {
       auto profile_path = get_color_profile_registry_path(device_path);
       if (!profile_path) {
         return std::nullopt;
       }
 
-      auto root = open_color_profile_registry_root(scope, KEY_READ);
-      if (!root.key) {
+      const auto root = open_current_user_registry(KEY_READ);
+      if (!root) {
         return std::nullopt;
       }
 
       HKEY profile_key = nullptr;
-      const LSTATUS open_status = RegOpenKeyExW(root.key, profile_path->c_str(), 0, KEY_READ, &profile_key);
+      const LSTATUS open_status = RegOpenKeyExW(root.get(), profile_path->c_str(), 0, KEY_READ, &profile_key);
       if (open_status != ERROR_SUCCESS) {
         return std::nullopt;
       }
@@ -1532,22 +1328,21 @@ namespace VDISPLAY_SUNSHINE {
     }
 
     // Clear the color profile association from registry for a display
-    bool clear_color_profile_from_registry(const std::wstring &device_path, color_profile_scope_e scope) {
+    bool clear_color_profile_from_registry(const std::wstring &device_path) {
       auto profile_path = get_color_profile_registry_path(device_path);
       if (!profile_path) {
         return false;
       }
 
-      auto root = open_color_profile_registry_root(scope, KEY_SET_VALUE);
-      if (!root.key) {
+      const auto root = open_current_user_registry(KEY_SET_VALUE);
+      if (!root) {
         return false;
       }
 
       HKEY profile_key = nullptr;
-      const LSTATUS open_status = RegOpenKeyExW(root.key, profile_path->c_str(), 0, KEY_SET_VALUE, &profile_key);
+      const LSTATUS open_status = RegOpenKeyExW(root.get(), profile_path->c_str(), 0, KEY_SET_VALUE, &profile_key);
       if (open_status != ERROR_SUCCESS) {
-        BOOST_LOG(debug) << "HDR profile: failed to open registry key for clearing (scope=" << color_profile_scope_label(scope)
-                         << ", status=" << open_status << ", path='" << platf::to_utf8(*profile_path) << "').";
+        BOOST_LOG(debug) << "HDR profile: failed to open registry key for clearing (status=" << open_status << ", path='" << platf::to_utf8(*profile_path) << "').";
         return false;
       }
 
@@ -1556,149 +1351,37 @@ namespace VDISPLAY_SUNSHINE {
       RegCloseKey(profile_key);
 
       if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND) {
-        BOOST_LOG(debug) << "HDR profile: failed to clear registry association (scope=" << color_profile_scope_label(scope)
-                         << ", status=" << status << ", path='" << platf::to_utf8(*profile_path) << "').";
+        BOOST_LOG(debug) << "HDR profile: failed to clear registry association (status=" << status << ", path='" << platf::to_utf8(*profile_path) << "').";
       }
 
       return status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND;
     }
 
-    // Write color profile association directly to registry for a virtual display
-    bool write_color_profile_to_registry(
-      const std::wstring &device_path,
-      const std::wstring &profile_filename,
-      color_profile_scope_e scope,
-      LSTATUS *out_status = nullptr
-    ) {
-      auto profile_assoc_path = get_color_profile_registry_path(device_path);
-      if (!profile_assoc_path) {
-        if (out_status) {
-          *out_status = ERROR_PATH_NOT_FOUND;
-        }
-        return false;
-      }
-
-      auto root = open_color_profile_registry_root(scope, KEY_CREATE_SUB_KEY | KEY_SET_VALUE | KEY_QUERY_VALUE);
-      if (!root.key) {
-        if (out_status) {
-          *out_status = ERROR_ACCESS_DENIED;
-        }
-        return false;
-      }
-
-      HKEY profile_key = nullptr;
-      LSTATUS status = RegCreateKeyExW(root.key, profile_assoc_path->c_str(), 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &profile_key, nullptr);
-      if (status != ERROR_SUCCESS) {
-        if (out_status) {
-          *out_status = status;
-        }
-        BOOST_LOG(debug) << "HDR profile: failed to open/create registry key (scope=" << color_profile_scope_label(scope)
-                         << ", status=" << status << ", path='" << platf::to_utf8(*profile_assoc_path) << "').";
-        return false;
-      }
-
-      // Write UsePerUserProfiles = 1
-      DWORD use_per_user = 1;
-      (void) RegSetValueExW(profile_key, L"UsePerUserProfiles", 0, REG_DWORD, reinterpret_cast<const BYTE *>(&use_per_user), sizeof(use_per_user));
-
-      // Write ICMProfileAC as REG_MULTI_SZ
-      std::vector<wchar_t> multi_sz(profile_filename.begin(), profile_filename.end());
-      multi_sz.push_back(L'\0');
-      multi_sz.push_back(L'\0');
-
-      status = RegSetValueExW(profile_key, L"ICMProfileAC", 0, REG_MULTI_SZ, reinterpret_cast<const BYTE *>(multi_sz.data()), static_cast<DWORD>(multi_sz.size() * sizeof(wchar_t)));
-      RegCloseKey(profile_key);
-
-      if (out_status) {
-        *out_status = status;
-      }
-
-      if (status != ERROR_SUCCESS) {
-        BOOST_LOG(debug) << "HDR profile: failed to write registry association (scope=" << color_profile_scope_label(scope)
-                         << ", status=" << status << ", path='" << platf::to_utf8(*profile_assoc_path) << "').";
-      }
-
-      return status == ERROR_SUCCESS;
-    }
-
-    bool is_system_wide_profile_scope(const color_profile_scope_e scope) {
-      return scope == color_profile_scope_e::system_wide;
-    }
-
-    std::optional<std::wstring> read_color_profile_association(
-      const std::wstring &device_path,
-      const color_profile_scope_e scope
-    ) {
-      if (auto profile = VDISPLAY::get_advanced_color_profile(device_path, is_system_wide_profile_scope(scope))) {
+    std::optional<std::wstring> read_color_profile_association(const std::wstring &device_path) {
+      if (auto profile = get_display_color_profile(device_path, color_profile_slot_e::extended, false)) {
         return profile;
       }
-      return read_color_profile_from_registry(device_path, scope);
+      return read_color_profile_from_registry(device_path);
     }
 
-    bool clear_color_profile_association(
-      const std::wstring &device_path,
-      const std::optional<std::wstring> &profile_name,
-      const color_profile_scope_e scope
-    ) {
-      bool api_success = false;
-      if (profile_name && !profile_name->empty()) {
-        const auto result = VDISPLAY::remove_advanced_color_profile(
-          device_path,
-          fs::path(*profile_name).filename().wstring(),
-          is_system_wide_profile_scope(scope)
-        );
-        api_success = result.success;
-        if (result.attempted && !result.success) {
-          BOOST_LOG(debug) << "HDR profile: Advanced Color disassociation failed (hr=0x"
-                           << std::hex << static_cast<unsigned long>(result.association_status) << std::dec
-                           << ", scope=" << color_profile_scope_label(scope) << ").";
-        }
-      }
-      return clear_color_profile_from_registry(device_path, scope) || api_success;
-    }
-
-    bool write_color_profile_association(
-      const std::wstring &device_path,
-      const std::wstring &profile_filename,
-      const color_profile_scope_e scope,
-      LSTATUS *out_status = nullptr
-    ) {
-      // Keep the legacy value populated first. Besides supporting older Windows builds,
-      // this preserves the existing scope-selection state before the modern API activates it.
-      LSTATUS registry_status = ERROR_SUCCESS;
-      const bool registry_success = write_color_profile_to_registry(
+    bool clear_color_profile_association(const std::wstring &device_path, const std::wstring &profile_name) {
+      const auto result = remove_display_color_profile(
         device_path,
-        profile_filename,
-        scope,
-        &registry_status
+        fs::path(profile_name).filename().wstring(),
+        color_profile_slot_e::extended,
+        false
       );
-      const auto result = VDISPLAY::set_advanced_color_profile(
-        device_path,
-        profile_filename,
-        is_system_wide_profile_scope(scope)
-      );
-      if (out_status) {
-        *out_status = registry_status;
+      if (result.attempted && !result.success) {
+        BOOST_LOG(debug) << "HDR profile: Advanced Color disassociation failed (hr=0x"
+                         << std::hex << static_cast<unsigned long>(result.association_status) << std::dec << ").";
       }
-      if (result.success) {
-        return true;
-      }
-      if (result.attempted) {
-        BOOST_LOG(warning) << "HDR profile: Advanced Color activation failed (add=0x"
-                           << std::hex << static_cast<unsigned long>(result.association_status)
-                           << ", default=0x" << static_cast<unsigned long>(result.default_status) << std::dec
-                           << ", scope=" << color_profile_scope_label(scope) << "); retained registry association only.";
-      } else if (result.api_available && !result.target_found) {
-        BOOST_LOG(warning) << "HDR profile: active DisplayConfig target was unavailable; retained registry association only"
-                           << " (scope=" << color_profile_scope_label(scope) << ").";
-      }
-      return result.api_available ? false : registry_success;
+      return clear_color_profile_from_registry(device_path) || result.success;
     }
 
     /// Resolve the device path of the display a session streams from, waiting
     /// for it to become enumerable.
     ///
-    /// This is the resolution `apply_hdr_profile_if_available` does, lifted out
+    /// This is the resolution `clear_stale_hdr_profile` does, lifted out
     /// so anything else that has to address the streamed display gets the same
     /// answer and the same patience. A virtual display does not exist yet when
     /// a session begins, and does not become addressable the instant it is
@@ -1765,237 +1448,77 @@ namespace VDISPLAY_SUNSHINE {
       return resolve_monitor_device_path(name, id, kKnownAttempts, kDelay, std::nullopt);
     }
 
-    void apply_hdr_profile_if_available(
-      const std::optional<std::wstring> &display_name,
-      const std::optional<std::string> &device_id,
-      const std::optional<std::wstring> &monitor_device_path,
-      const std::optional<std::string> &client_name_utf8,
-      const std::optional<std::string> &hdr_profile_utf8,
-      bool is_virtual_display = true,
-      bool wait_for_completion = false
-    ) {
-      // Physical outputs are left untouched unless the user explicitly selected
-      // a profile. Virtual outputs are different: Windows can reuse a monitor
-      // class instance whose registry association belongs to an older display,
-      // so an empty selection must actively clear that stale association.
-      const bool has_profile_selection = hdr_profile_utf8 && !hdr_profile_utf8->empty();
-      if (!has_profile_selection && !is_virtual_display) {
-        return;
-      }
+    /**
+     * @brief Remove an HDR profile left on a new virtual display.
+     *
+     * Windows can reuse a monitor class instance whose registry association
+     * belongs to an older display.
+     */
+    void clear_stale_hdr_profile(const VirtualDisplayCreationResult &created) {
+      const std::string client_name = (created.client_name && !created.client_name->empty()) ? *created.client_name : "unknown";
 
-      const std::string client_name = (client_name_utf8 && !client_name_utf8->empty()) ? *client_name_utf8 : "unknown";
-
-      std::optional<fs::path> profile_path;
-      if (has_profile_selection) {
-        profile_path = find_hdr_profile_by_selection(*hdr_profile_utf8);
-      }
-      if (has_profile_selection && !profile_path) {
-        BOOST_LOG(warning) << "HDR profile: configured profile '" << *hdr_profile_utf8 << "' not found in '"
-                           << platf::to_utf8(default_color_profile_directory().wstring()) << "' for client '" << client_name
-                           << "'.";
-        return;
-      }
-
-      // For virtual displays, clear mismatched associations (Windows can reuse IDs).
-      const bool should_clear_mismatched = is_virtual_display;
-
-      auto apply_profile_work = [profile_path,
-                                 client_name,
-                                 monitor_path = monitor_device_path,
-                                 display_name,
-                                 device_id,
-                                 should_clear_mismatched]() {
+      auto work = [client_name,
+                   monitor_path = created.monitor_device_path,
+                   display_name = created.display_name,
+                   device_id = created.device_id]() {
         std::optional<std::wstring> device_name_w = monitor_path;
         if (!device_name_w || device_name_w->empty()) {
-          // Resolve monitor path - allow up to 5 seconds for display to be enumerable
-          if (should_clear_mismatched) {
-            // Virtual displays: avoid relying on the client name (it may be stale/incorrect) and instead target the
-            // active Sunshine virtual display when present. Prefer the explicit display identifiers first.
-            device_name_w = resolve_monitor_device_path(display_name, device_id, 50, std::chrono::milliseconds(100), std::nullopt);
+          // Allow up to 5 seconds for the display to be enumerable. Avoid relying on the client name
+          // (it may be stale/incorrect): try the explicit identifiers, then the active virtual display.
+          device_name_w = resolve_monitor_device_path(display_name, device_id, 50, std::chrono::milliseconds(100), std::nullopt);
 
-            if (!device_name_w || device_name_w->empty()) {
-              const auto active_vd_name = resolve_virtual_display_name_from_devices();
-              const auto active_vd_device_id = resolveAnyVirtualDisplayDeviceId();
-              if (active_vd_name || active_vd_device_id) {
-                BOOST_LOG(debug) << "HDR profile: virtual display monitor path unresolved; falling back to active virtual display."
-                                 << " active_name='" << (active_vd_name ? platf::to_utf8(*active_vd_name) : std::string("(none)"))
-                                 << "' active_device_id='" << (active_vd_device_id ? *active_vd_device_id : std::string("(none)")) << "'.";
-                device_name_w = resolve_monitor_device_path(active_vd_name, active_vd_device_id, 50, std::chrono::milliseconds(100), std::nullopt);
-              }
+          if (!device_name_w || device_name_w->empty()) {
+            const auto active_vd_name = resolve_virtual_display_name_from_devices();
+            const auto active_vd_device_id = resolveAnyVirtualDisplayDeviceId();
+            if (active_vd_name || active_vd_device_id) {
+              BOOST_LOG(debug) << "HDR profile: virtual display monitor path unresolved; falling back to active virtual display."
+                               << " active_name='" << (active_vd_name ? platf::to_utf8(*active_vd_name) : std::string("(none)"))
+                               << "' active_device_id='" << (active_vd_device_id ? *active_vd_device_id : std::string("(none)")) << "'.";
+              device_name_w = resolve_monitor_device_path(active_vd_name, active_vd_device_id, 50, std::chrono::milliseconds(100), std::nullopt);
             }
-          } else {
-            // Physical displays: prefer explicit identifiers (device_id/display_name) and fall back to the current primary.
-            std::optional<std::wstring> physical_display_name = display_name;
-            std::optional<std::string> physical_device_id = device_id;
-            if ((!physical_display_name || physical_display_name->empty()) && (!physical_device_id || physical_device_id->empty())) {
-              physical_display_name = primary_gdi_display_name();
-              BOOST_LOG(debug) << "HDR profile: applying to primary physical display for client '" << client_name << "'.";
-            } else {
-              BOOST_LOG(debug) << "HDR profile: applying to physical display for client '" << client_name
-                               << "' display_name='" << (physical_display_name ? platf::to_utf8(*physical_display_name) : std::string("(none)"))
-                               << "' device_id='" << (physical_device_id ? *physical_device_id : std::string("(none)")) << "'.";
-            }
-            device_name_w = resolve_monitor_device_path(physical_display_name, physical_device_id, 50, std::chrono::milliseconds(100), std::nullopt);
           }
         }
         if (!device_name_w || device_name_w->empty()) {
-          if (profile_path) {
-            BOOST_LOG(warning) << "HDR profile: skipped - monitor device path unavailable for '" << client_name << "'.";
-            BOOST_LOG(debug) << "HDR profile: resolve context display_name='"
-                             << (display_name ? platf::to_utf8(*display_name) : std::string("(none)"))
-                             << "' device_id='" << (device_id ? *device_id : std::string("(none)")) << "'.";
-          }
           return;
         }
 
-        bool success = false;
-        bool already_associated = false;
-        bool cleared_mismatched = false;
-
-        const bool running_as_system = platf::is_running_as_system();
-
-        auto apply_profile_for_scope = [&](color_profile_scope_e scope) -> std::pair<bool, bool> {
-          bool local_success = false;
-          bool local_access_denied = false;
-
-          std::optional<std::wstring> existing;
-          if (should_clear_mismatched || profile_path) {
-            existing = read_color_profile_association(*device_name_w, scope);
+        const auto clear_profile = [&]() {
+          const auto existing = read_color_profile_association(*device_name_w);
+          if (!existing || existing->empty()) {
+            return;
           }
-
-          // For physical displays, remember the pre-stream association so we can restore it on stream end.
-          if (scope == color_profile_scope_e::current_user && !should_clear_mismatched && profile_path) {
-            const bool has_existing = existing && !existing->empty();
-            std::lock_guard<std::mutex> lock(g_physical_hdr_profile_restore_mutex);
-            if (g_physical_hdr_profile_restore.find(*device_name_w) == g_physical_hdr_profile_restore.end()) {
-              if (has_existing) {
-                g_physical_hdr_profile_restore.emplace(*device_name_w, *existing);
-              } else {
-                g_physical_hdr_profile_restore.emplace(*device_name_w, std::nullopt);
-              }
-            }
-          }
-
-          // Check existing profile and handle mismatches for virtual displays
-          if (should_clear_mismatched) {
-            if (existing && !existing->empty()) {
-              // Determine expected filename
-              std::wstring expected_filename;
-              if (profile_path) {
-                expected_filename = profile_path->filename().wstring();
-              }
-
-              // If no profile for this client, or existing doesn't match expected, clear it
-              if (expected_filename.empty() ||
-                  _wcsicmp(fs::path(*existing).filename().c_str(), expected_filename.c_str()) != 0) {
-                BOOST_LOG(debug) << "HDR profile: clearing mismatched profile '" << platf::to_utf8(*existing)
-                                 << "' from virtual display for client '" << client_name << "'.";
-                if (clear_color_profile_association(*device_name_w, existing, scope)) {
-                  cleared_mismatched = true;
-                } else {
-                  BOOST_LOG(debug) << "HDR profile: failed to clear mismatched profile association for client '" << client_name
-                                   << "' (monitor path: '" << platf::to_utf8(*device_name_w) << "').";
-                }
-              }
-            }
-          }
-
-          // If we have a profile to apply, do it
-          if (profile_path) {
-            const auto profile_filename = profile_path->filename().wstring();
-
-            const bool desired_already_associated =
-              !cleared_mismatched &&
-              existing &&
-              !existing->empty() &&
-              _wcsicmp(fs::path(*existing).filename().c_str(), profile_filename.c_str()) == 0;
-
-            if (desired_already_associated) {
-              already_associated = true;
-            }
-
-            BOOST_LOG(debug) << "HDR profile: applying '" << profile_path->filename().string() << "' for client '" << client_name << "'.";
-
-            // Install the color profile if needed
-            if (!InstallColorProfileW(nullptr, profile_path->c_str())) {
-              const auto err = GetLastError();
-              if (err != ERROR_ALREADY_EXISTS && err != ERROR_FILE_EXISTS) {
-                BOOST_LOG(warning) << "HDR profile: InstallColorProfileW failed (" << err << ") for '"
-                                   << platf::to_utf8(profile_path->filename().wstring()) << "'; attempting registry association anyway.";
-              }
-            }
-
-            // Advanced Color associations notify Windows to consume the MHC2 luminance metadata.
-            // Keep the registry write only as a compatibility fallback for older systems.
-            LSTATUS reg_status = ERROR_SUCCESS;
-            local_success = write_color_profile_association(*device_name_w, profile_filename, scope, &reg_status);
-            if (!local_success) {
-              if (reg_status == ERROR_ACCESS_DENIED) {
-                local_access_denied = true;
-              }
-              BOOST_LOG(warning) << "HDR profile: failed to associate '" << platf::to_utf8(profile_filename)
-                                 << "' with monitor '" << platf::to_utf8(*device_name_w) << "' for client '" << client_name
-                                 << "' (scope=" << color_profile_scope_label(scope) << ").";
-            }
-          }
-          return {local_success, local_access_denied};
-        };
-
-        auto apply_profile = [&]() {
-          const auto [local_success, local_access_denied] = apply_profile_for_scope(color_profile_scope_e::current_user);
-          success = local_success;
-
-          if (!success && should_clear_mismatched && running_as_system && local_access_denied) {
-            BOOST_LOG(debug) << "HDR profile: access denied in current-user scope; retrying system-wide association for monitor '"
-                             << platf::to_utf8(*device_name_w) << "'.";
-            const auto [system_success, _] = apply_profile_for_scope(color_profile_scope_e::system_wide);
-            success = system_success;
+          if (clear_color_profile_association(*device_name_w, *existing)) {
+            BOOST_LOG(info) << "HDR profile: cleared stale profile '" << platf::to_utf8(*existing)
+                            << "' from the virtual display for client '" << client_name << "'.";
+          } else {
+            BOOST_LOG(debug) << "HDR profile: failed to clear stale profile association for client '" << client_name
+                             << "' (monitor path: '" << platf::to_utf8(*device_name_w) << "').";
           }
         };
 
         HANDLE user_token = platf::retrieve_users_token(false);
         if (user_token) {
-          const auto impersonation_ec = platf::impersonate_current_user(user_token, apply_profile);
+          const auto impersonation_ec = platf::impersonate_current_user(user_token, clear_profile);
           if (impersonation_ec) {
             BOOST_LOG(debug) << "HDR profile: impersonation failed (ec=" << impersonation_ec.value() << ") for '" << client_name << "'.";
           }
           CloseHandle(user_token);
         } else {
           DWORD session_id = 0;
-          if (!ProcessIdToSessionId(GetCurrentProcessId(), &session_id) || session_id == 0) {
-            if (profile_path) {
-              BOOST_LOG(warning) << "HDR profile: skipped - unable to retrieve user token for '" << client_name << "'.";
-            }
-            return;
+          if (ProcessIdToSessionId(GetCurrentProcessId(), &session_id) && session_id != 0) {
+            clear_profile();
           }
-          BOOST_LOG(debug) << "HDR profile: no user token; applying in current user context for '" << client_name << "'.";
-          apply_profile();
-        }
-
-        if (success && profile_path) {
-          if (already_associated) {
-            BOOST_LOG(info) << "HDR color profile '" << platf::to_utf8(profile_path->filename().wstring())
-                            << "' already associated for client '" << client_name << "'.";
-          } else {
-            BOOST_LOG(info) << "Applied HDR color profile '" << platf::to_utf8(profile_path->filename().wstring())
-                            << "' for client '" << client_name << "'.";
-          }
-        } else if (cleared_mismatched && !profile_path) {
-          BOOST_LOG(info) << "Cleared mismatched HDR color profile association for client '" << client_name << "'.";
         }
       };
 
-      const bool monitor_path_ready = monitor_device_path && !monitor_device_path->empty();
-      if (wait_for_completion && monitor_path_ready) {
-        apply_profile_work();
+      if (created.monitor_device_path && !created.monitor_device_path->empty()) {
+        work();
       } else {
-        if (wait_for_completion) {
-          // A newly enumerated virtual target may not have a monitor device path until the
-          // display helper activates it. The helper cannot receive APPLY until creation
-          // returns, so waiting here would only exhaust the resolver's retry budget.
-          BOOST_LOG(debug) << "HDR profile: deferring virtual display profile work until the pending monitor path becomes available.";
-        }
-        std::thread(std::move(apply_profile_work)).detach();
+        // A newly enumerated virtual target may not have a monitor device path until the
+        // display helper activates it. The helper cannot receive APPLY until creation
+        // returns, so waiting here would only exhaust the resolver's retry budget.
+        BOOST_LOG(debug) << "HDR profile: deferring virtual display profile work until the pending monitor path becomes available.";
+        std::thread(std::move(work)).detach();
       }
     }
 
@@ -2220,12 +1743,6 @@ namespace VDISPLAY_SUNSHINE {
       }
       return applied;
     }
-
-    fs::path legacy_virtual_display_cache_path() {
-      return platf::appdata() / "virtual_display_cache.json";
-    }
-
-    namespace pt = boost::property_tree;
 
     bool contains_ci(const std::string &haystack, const std::string &needle) {
       if (needle.empty()) {
@@ -3593,115 +3110,6 @@ namespace VDISPLAY_SUNSHINE {
       return VirtualDisplayReclaimResult::reclaimed;
     }
 
-    std::optional<uuid_util::uuid_t> load_guid_from_state_locked() {
-      statefile::migrate_recent_state_keys();
-      const auto &path_str = statefile::caracal_state_path();
-      if (path_str.empty()) {
-        return std::nullopt;
-      }
-
-      std::lock_guard<std::mutex> lock(statefile::state_mutex());
-      const fs::path path(path_str);
-      if (!fs::exists(path)) {
-        return std::nullopt;
-      }
-
-      try {
-        pt::ptree tree;
-        pt::read_json(path.string(), tree);
-        if (auto guid_str = tree.get_optional<std::string>("root.virtual_display_guid")) {
-          if (auto parsed = parse_uuid_string(*guid_str)) {
-            return parsed;
-          }
-        }
-      } catch (const std::exception &e) {
-        BOOST_LOG(warning) << "Virtual display id: could not read " << path.string() << " (" << e.what()
-                           << "); the virtual display may get a new id.";
-      } catch (...) {
-        BOOST_LOG(warning) << "Virtual display id: could not read " << path.string() << "; the virtual display may get a new id.";
-      }
-      return std::nullopt;
-    }
-
-    std::optional<uuid_util::uuid_t> load_guid_from_legacy_cache_locked() {
-      const auto path = legacy_virtual_display_cache_path();
-      if (!fs::exists(path)) {
-        return std::nullopt;
-      }
-
-      try {
-        std::ifstream stream(path, std::ios::binary);
-        if (!stream) {
-          return std::nullopt;
-        }
-        nlohmann::json json = nlohmann::json::parse(stream, nullptr, false);
-        if (!json.is_object()) {
-          return std::nullopt;
-        }
-        if (auto guid_it = json.find("guid"); guid_it != json.end() && guid_it->is_string()) {
-          if (auto parsed = parse_uuid_string(guid_it->get<std::string>())) {
-            return parsed;
-          }
-        }
-      } catch (...) {
-      }
-      return std::nullopt;
-    }
-
-    void write_guid_to_state_locked(const uuid_util::uuid_t &uuid) {
-      statefile::migrate_recent_state_keys();
-      const auto &path_str = statefile::caracal_state_path();
-      if (path_str.empty()) {
-        return;
-      }
-
-      std::lock_guard<std::mutex> lock(statefile::state_mutex());
-      const fs::path path(path_str);
-      pt::ptree tree;
-      if (!statefile::load_json_for_update(path.string(), tree)) {
-        BOOST_LOG(warning) << "Virtual display id: could not read " << path.string()
-                           << " to save the id; the next start may assign a new one.";
-        return;
-      }
-
-      tree.put("root.virtual_display_guid", uuid.string());
-
-      try {
-        statefile::write_json_atomic(path.string(), tree);
-      } catch (const std::exception &e) {
-        BOOST_LOG(warning) << "Virtual display id: could not save to " << path.string() << " (" << e.what()
-                           << "); the next start may assign a new one.";
-      } catch (...) {
-        BOOST_LOG(warning) << "Virtual display id: could not save to " << path.string() << "; the next start may assign a new one.";
-      }
-    }
-
-    uuid_util::uuid_t ensure_persistent_guid() {
-      static std::mutex guid_mutex;
-      static std::optional<uuid_util::uuid_t> cached;
-
-      std::lock_guard<std::mutex> lg(guid_mutex);
-      if (cached) {
-        return *cached;
-      }
-
-      if (auto existing = load_guid_from_state_locked()) {
-        cached = *existing;
-        return *cached;
-      }
-
-      if (auto legacy = load_guid_from_legacy_cache_locked()) {
-        cached = *legacy;
-        write_guid_to_state_locked(*legacy);
-        return *cached;
-      }
-
-      auto generated = uuid_util::uuid_t::generate();
-      cached = generated;
-      write_guid_to_state_locked(generated);
-      return *cached;
-    }
-
     constexpr auto RECOVERY_STABLE_REQUIREMENT = std::chrono::seconds(2);
     constexpr auto RECOVERY_CHECK_INTERVAL = std::chrono::milliseconds(150);
 
@@ -3990,7 +3398,6 @@ namespace VDISPLAY_SUNSHINE {
       auto recreation = createVirtualDisplay(
         state.params.client_uid.c_str(),
         state.params.client_name.c_str(),
-        state.params.hdr_profile ? state.params.hdr_profile->c_str() : nullptr,
         state.params.width,
         state.params.height,
         state.params.fps,
@@ -4196,85 +3603,6 @@ namespace VDISPLAY_SUNSHINE {
     return resolve_streamed_monitor_device_path(display_name, device_id, is_virtual_display);
   }
 
-  void applyHdrProfileToOutput(const char *s_client_name, const char *s_hdr_profile, const char *s_device_id) {
-    // Only apply HDR profiles when explicitly selected by the user.
-    if (!s_hdr_profile || std::strlen(s_hdr_profile) == 0) {
-      return;
-    }
-    std::optional<std::string> device_id;
-    if (s_device_id && std::strlen(s_device_id) > 0) {
-      device_id = std::string(s_device_id);
-    }
-    const std::optional<std::string> client_name =
-      (s_client_name && std::strlen(s_client_name) > 0) ? std::make_optional(std::string(s_client_name)) : std::nullopt;
-    const std::optional<std::string> hdr_profile = std::string(s_hdr_profile);
-
-    // Physical displays: best-effort apply; do not clear mismatched profiles.
-    apply_hdr_profile_if_available(
-      std::nullopt,
-      device_id,
-      std::nullopt,
-      client_name,
-      hdr_profile,
-      false
-    );
-  }
-
-  void restorePhysicalHdrProfiles() {
-    std::unordered_map<std::wstring, std::optional<std::wstring>> to_restore;
-    {
-      std::lock_guard<std::mutex> lock(g_physical_hdr_profile_restore_mutex);
-      if (g_physical_hdr_profile_restore.empty()) {
-        return;
-      }
-      to_restore.swap(g_physical_hdr_profile_restore);
-    }
-
-    std::thread([entries = std::move(to_restore)]() mutable {
-      auto restore_profiles = [&]() {
-        for (const auto &[monitor_path, previous] : entries) {
-          if (monitor_path.empty()) {
-            continue;
-          }
-          bool ok = false;
-          if (previous && !previous->empty()) {
-            ok = write_color_profile_association(
-              monitor_path,
-              fs::path(*previous).filename().wstring(),
-              color_profile_scope_e::current_user
-            );
-          } else {
-            const auto current = read_color_profile_association(monitor_path, color_profile_scope_e::current_user);
-            ok = clear_color_profile_association(monitor_path, current, color_profile_scope_e::current_user);
-          }
-          if (ok) {
-            BOOST_LOG(info) << "HDR profile: restored physical display color profile association for '"
-                            << platf::to_utf8(monitor_path) << "'.";
-          } else {
-            BOOST_LOG(warning) << "HDR profile: failed to restore physical display color profile association for '"
-                               << platf::to_utf8(monitor_path) << "'.";
-          }
-        }
-      };
-
-      HANDLE user_token = platf::retrieve_users_token(false);
-      if (user_token) {
-        (void) platf::impersonate_current_user(user_token, restore_profiles);
-        CloseHandle(user_token);
-        return;
-      }
-
-      DWORD session_id = 0;
-      if (!ProcessIdToSessionId(GetCurrentProcessId(), &session_id) || session_id == 0) {
-        BOOST_LOG(warning) << "HDR profile: unable to restore physical display profiles (no user token).";
-        return;
-      }
-
-      BOOST_LOG(debug) << "HDR profile: no user token; restoring physical display profiles in current user context.";
-      restore_profiles();
-    }).detach();
-  }
-
   bool is_virtual_display_guid_tracked(const GUID &guid) {
     return is_virtual_display_guid_tracked(guid_to_uuid(guid));
   }
@@ -4370,10 +3698,6 @@ namespace VDISPLAY_SUNSHINE {
       uuid.b8[15] = 1;
     }
     return uuid;
-  }
-
-  GUID sharedVirtualDisplayGuid() {
-    return uuid_to_guid(ensure_persistent_guid());
   }
 
   std::mutex g_control_transport_mutex;
@@ -4485,18 +3809,7 @@ namespace VDISPLAY_SUNSHINE {
     sunshine_driver::ControlClient client {*transport};
     const auto version = client.query_protocol_version();
     if (!version.ok()) {
-      if (version.status == sunshine_driver::ControlStatus::ProtocolIncompatible &&
-          !sunshine_driver::is_valid_api_namespace(version.value.api_namespace)) {
-        BOOST_LOG(warning) << "Caracal virtual display control protocol namespace mismatch.";
-      } else if (version.status == sunshine_driver::ControlStatus::ProtocolIncompatible) {
-        BOOST_LOG(warning) << "Caracal virtual display control protocol version "
-                           << version.value.major << '.' << version.value.minor << '.' << version.value.patch
-                           << " is incompatible; require "
-                           << REQUIRED_DRIVER_PROTOCOL_MAJOR << '.' << REQUIRED_DRIVER_PROTOCOL_MINOR << "+.";
-      } else {
-        log_control_failure("Caracal virtual display protocol query", version.status, version.native_error);
-      }
-
+      log_protocol_failure(version);
       printf("[SunshineVirtualDisplay] Control protocol query failed (status=%s, error=%lu)!\n",
              sunshine_driver::to_string(version.status),
              static_cast<unsigned long>(version.native_error));
@@ -5214,7 +4527,6 @@ namespace VDISPLAY_SUNSHINE {
     }
 
     std::optional<VirtualDisplayCreationResult> create_virtual_display_once(
-      const char *s_hdr_profile,
       const char *s_client_uid,
       const char *s_client_name,
       uint32_t width,
@@ -5241,7 +4553,6 @@ namespace VDISPLAY_SUNSHINE {
       // Log entry and inputs for deeper diagnostics
       BOOST_LOG(debug) << "createVirtualDisplay called: client_uid='" << (s_client_uid ? s_client_uid : "(null)")
                        << "' client_name='" << (s_client_name ? s_client_name : "(null)")
-                       << "' hdr_profile='" << (s_hdr_profile ? s_hdr_profile : "(null)")
                        << "' width=" << width << " height=" << height << " fps=" << fps
                        << " hdr_requested=" << hdr_requested
                        << " guid=" << requested_uuid.string();
@@ -5556,19 +4867,7 @@ namespace VDISPLAY_SUNSHINE {
             if (dpi_snapshot) {
               (void) apply_virtual_display_dpi_value(*dpi_snapshot);
             }
-            std::optional<std::string> hdr_profile;
-            if (s_hdr_profile && std::strlen(s_hdr_profile) > 0) {
-              hdr_profile = std::string(s_hdr_profile);
-            }
-            apply_hdr_profile_if_available(
-              result.display_name,
-              result.device_id,
-              result.monitor_device_path,
-              result.client_name,
-              hdr_profile,
-              true,
-              true
-            );
+            clear_stale_hdr_profile(result);
             return result;
           }
         }
@@ -5720,19 +5019,7 @@ namespace VDISPLAY_SUNSHINE {
       result.reused_existing = false;
       result.confirmed_active = confirmed_active;
       result.ready_since = ready_since;
-      std::optional<std::string> hdr_profile;
-      if (s_hdr_profile && std::strlen(s_hdr_profile) > 0) {
-        hdr_profile = std::string(s_hdr_profile);
-      }
-      apply_hdr_profile_if_available(
-        result.display_name,
-        result.device_id,
-        result.monitor_device_path,
-        result.client_name,
-        hdr_profile,
-        true,
-        true
-      );
+      clear_stale_hdr_profile(result);
       driver_lease_tracker().update_identity(requested_uuid, result.display_name, result.device_id, result.monitor_device_path);
       return result;
     }
@@ -5742,7 +5029,6 @@ namespace VDISPLAY_SUNSHINE {
   std::optional<VirtualDisplayCreationResult> createVirtualDisplay(
     const char *s_client_uid,
     const char *s_client_name,
-    const char *s_hdr_profile,
     uint32_t width,
     uint32_t height,
     uint32_t fps,
@@ -5772,7 +5058,6 @@ namespace VDISPLAY_SUNSHINE {
 
       bool allow_driver_recovery = true;
       auto result = create_virtual_display_once(
-        s_hdr_profile,
         s_client_uid,
         s_client_name,
         width,
@@ -5910,7 +5195,7 @@ namespace VDISPLAY_SUNSHINE {
     for (const auto &guid : all_guids) {
       GUID native_guid = uuid_to_guid(guid);
       BOOST_LOG(debug) << "Removing virtual display with GUID " << guid.string();
-      if (!VDISPLAY_SUNSHINE::removeVirtualDisplay(native_guid)) {
+      if (!VDISPLAY::removeVirtualDisplay(native_guid)) {
         all_removed = false;
       }
     }
@@ -6434,9 +5719,9 @@ namespace VDISPLAY_SUNSHINE {
   }
 
   // END ISOLATED DISPLAY METHODS
-}  // namespace VDISPLAY_SUNSHINE
+}  // namespace VDISPLAY
 
-bool VDISPLAY_SUNSHINE::has_active_physical_display() {
+bool VDISPLAY::has_active_physical_display() {
   auto devices = platf::display_helper::Coordinator::instance().enumerate_devices(display_device::DeviceEnumerationDetail::Minimal);
   BOOST_LOG(debug) << "Enumerated devices count: " << (devices ? devices->size() : 0);
   if (!devices) {
@@ -6459,7 +5744,7 @@ bool VDISPLAY_SUNSHINE::has_active_physical_display() {
   return false;
 }
 
-bool VDISPLAY_SUNSHINE::should_auto_enable_virtual_display() {
+bool VDISPLAY::should_auto_enable_virtual_display() {
   if (!isVirtualDisplayDriverInstalled()) {
     BOOST_LOG(warning) << "Virtual display driver not available, not enabling virtual display.";
     return false;
@@ -6473,19 +5758,18 @@ bool VDISPLAY_SUNSHINE::should_auto_enable_virtual_display() {
   return true;
 }
 
-uuid_util::uuid_t VDISPLAY_SUNSHINE::persistentVirtualDisplayUuid() {
+uuid_util::uuid_t VDISPLAY::persistentVirtualDisplayUuid() {
   // Reserved, deterministic identity for the headless encoder-probe / shared "Sunshine Temporary"
   // display. It must never equal a per-client display GUID (those are derived from client stable
   // ids via virtualDisplayUuidFromStableId), otherwise the temporary display becomes an identity
   // twin of a paired client and defeats stable-identity matching. Deriving it from the fixed
   // "sunshine-ensure" sentinel (the same client_uid used to create the temp display) keeps it
-  // stable across runs and immune to the state-file contamination that previously let
-  // root.virtual_display_guid hold a real client's display GUID.
+  // stable across runs.
   return virtualDisplayUuidFromStableId("sunshine-ensure");
 }
 
-VDISPLAY_SUNSHINE::ensure_display_result VDISPLAY_SUNSHINE::ensure_display() {
-  ensure_display_result result {false, false, false, {}};
+VDISPLAY::ensure_display_result VDISPLAY::ensure_display() {
+  ensure_display_result result {};
 
   if (has_active_physical_display()) {
     result.success = true;
@@ -6546,7 +5830,6 @@ VDISPLAY_SUNSHINE::ensure_display_result VDISPLAY_SUNSHINE::ensure_display() {
   auto display_info = createVirtualDisplay(
     "sunshine-ensure",
     "Sunshine Temporary",
-    nullptr,
     1920u,
     1080u,
     60000u,
@@ -6563,7 +5846,6 @@ VDISPLAY_SUNSHINE::ensure_display_result VDISPLAY_SUNSHINE::ensure_display() {
     return result;
   }
 
-  result.created_temporary = true;
   result.tracks_temporary_for_probe = true;
   result.success = true;
   {
@@ -6596,7 +5878,7 @@ VDISPLAY_SUNSHINE::ensure_display_result VDISPLAY_SUNSHINE::ensure_display() {
   return result;
 }
 
-void VDISPLAY_SUNSHINE::cleanup_ensure_display(const ensure_display_result &result, bool probe_succeeded, bool allow_temporary_teardown) {
+void VDISPLAY::cleanup_ensure_display(const ensure_display_result &result, bool probe_succeeded, bool allow_temporary_teardown) {
   if (!result.tracks_temporary_for_probe) {
     return;
   }

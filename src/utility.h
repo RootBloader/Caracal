@@ -383,25 +383,6 @@ namespace util {
   }
 
   /**
-   * @brief Append the raw bytes of a trivially-copyable structure to a byte buffer.
-   *
-   * @param buf Destination buffer used for protocol serialization.
-   * @param _struct Structure instance whose in-memory bytes should be appended.
-   */
-  template<class T>
-  void append_struct(std::vector<uint8_t> &buf, const T &_struct) {
-    constexpr size_t data_len = sizeof(_struct);
-
-    buf.reserve(data_len);
-
-    auto *data = (uint8_t *) &_struct;
-
-    for (size_t x = 0; x < data_len; ++x) {
-      buf.push_back(data[x]);
-    }
-  }
-
-  /**
    * @brief Formatter that exposes a value's bytes as hexadecimal text.
    */
   template<class T>
@@ -760,28 +741,6 @@ namespace util {
       return std::hash<std::string_view> {}(std::string_view {p, sizeof(value_type)});
     }
   };
-
-  /**
-   * @brief Convert between enum values and their string names.
-   *
-   * @param val Value assigned to the synchronized object.
-   * @return Const reference to the enum's underlying integral storage.
-   */
-  template<class T>
-  auto enm(const T &val) -> const std::underlying_type_t<T> & {
-    return *reinterpret_cast<const std::underlying_type_t<T> *>(&val);
-  }
-
-  /**
-   * @brief Convert between enum values and their string names.
-   *
-   * @param val Value assigned to the synchronized object.
-   * @return Mutable reference to the enum's underlying integral storage.
-   */
-  template<class T>
-  auto enm(T &val) -> std::underlying_type_t<T> & {
-    return *reinterpret_cast<std::underlying_type_t<T> *>(&val);
-  }
 
   /**
    * @brief Convert from chars.
@@ -1598,22 +1557,6 @@ namespace util {
     size_t _els;
     std::unique_ptr<T[]> _buf;
   };
-
-  /**
-   * @brief Build an either value from a left-hand value.
-   *
-   * @param l Left-hand value used to construct the either object.
-   * @param r Fallback value returned when the optional left-hand value is empty.
-   * @return Left-hand optional value when present, otherwise the fallback.
-   */
-  template<class T>
-  T either(std::optional<T> &&l, T &&r) {
-    if (l) {
-      return std::move(*l);
-    }
-
-    return std::forward<T>(r);
-  }
 
   /**
    * @brief Callable wrapper used by utility metaprogramming helpers.

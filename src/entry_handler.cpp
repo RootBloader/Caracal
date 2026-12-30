@@ -183,10 +183,6 @@ namespace lifetime {
   void debug_trap() {
     DebugBreak();
   }
-
-  char **get_argv() {
-    return argv;
-  }
 }  // namespace lifetime
 
 void log_publisher_data() {

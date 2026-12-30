@@ -27,7 +27,7 @@ extern "C" {
 #include "crate.h"
 #include "config.h"
 #include "display_device.h"
-#include "display_helper_integration.h"
+#include "platform/windows/display_helper_integration.h"
 #include "src/platform/windows/color_profile_recovery.h"
 #include "src/platform/windows/sdr_white_level.h"
 #include "src/platform/windows/steam_audio.h"
@@ -42,7 +42,6 @@ extern "C" {
 #include "stream_commands.h"
 #include "stream.h"
 #include "sync.h"
-#include "system_tray.h"
 #include "thread_safe.h"
 #include "utility.h"
 
@@ -57,10 +56,8 @@ constexpr int IDX_PERIODIC_PING = 8;  ///< Control-stream message index for peri
 constexpr int IDX_REQUEST_IDR_FRAME = 9;  ///< Control-stream message index for request idr frame.
 constexpr int IDX_ENCRYPTED = 10;  ///< Control-stream message index for encrypted.
 constexpr int IDX_HDR_MODE = 11;  ///< Control-stream message index for hdr mode.
-constexpr int IDX_RUMBLE_TRIGGER_DATA = 12;  ///< Control-stream message index for rumble trigger data.
-constexpr int IDX_SET_MOTION_EVENT = 13;  ///< Control-stream message index for set motion event.
-constexpr int IDX_SET_RGB_LED = 14;  ///< Control-stream message index for set rgb led.
-constexpr int IDX_SET_ADAPTIVE_TRIGGERS = 15;  ///< Control-stream message index for set adaptive triggers.
+constexpr int IDX_SET_MOTION_EVENT = 12;  ///< Control-stream message index for set motion event.
+constexpr int IDX_SET_RGB_LED = 13;  ///< Control-stream message index for set rgb led.
 
 constexpr std::uint16_t CURSOR_SYNC_PACKET_TYPE = 0x7f20;  ///< Caracal Cursor Sync control extension.
 constexpr std::uint8_t CURSOR_SYNC_CHANNEL_STATE = 0x07;  ///< Unreliable latest-wins cursor telemetry.
@@ -79,10 +76,8 @@ static const short packetTypes[] = {
   0x0302,  // IDR frame
   0x0001,  // fully encrypted
   0x010e,  // HDR mode
-  0x5500,  // Rumble triggers (Sunshine protocol extension)
   0x5501,  // Set motion event (Sunshine protocol extension)
   0x5502,  // Set RGB LED (Sunshine protocol extension)
-  0x5503,  // Set Adaptive triggers (Sunshine protocol extension)
 };
 
 namespace asio = boost::asio;
@@ -246,17 +241,6 @@ namespace stream {
   };
 
   /**
-   * @brief Control payload that sets trigger rumble motors.
-   */
-  struct control_rumble_triggers_t {
-    control_header_v2 header;  ///< Control message header preceding this payload.
-
-    std::uint16_t id;  ///< Controller identifier associated with this message.
-    std::uint16_t left;  ///< Left trigger or motor intensity.
-    std::uint16_t right;  ///< Right trigger or motor intensity.
-  };
-
-  /**
    * @brief Control payload that enables or disables motion reports.
    */
   struct control_set_motion_event_t {
@@ -277,24 +261,6 @@ namespace stream {
     std::uint8_t r;  ///< Red LED channel.
     std::uint8_t g;  ///< Green LED channel.
     std::uint8_t b;  ///< Blue LED channel.
-  };
-
-  /**
-   * @brief Control payload that configures DualSense adaptive triggers.
-   */
-  struct control_adaptive_triggers_t {
-    control_header_v2 header;  ///< Control message header preceding this payload.
-
-    std::uint16_t id;  ///< Controller identifier associated with this message.
-    /**
-     * 0x04 - Right trigger
-     * 0x08 - Left trigger
-     */
-    std::uint8_t event_flags;
-    std::uint8_t type_left;  ///< Adaptive-trigger mode for the left trigger.
-    std::uint8_t type_right;  ///< Adaptive-trigger mode for the right trigger.
-    std::uint8_t left[DS_EFFECT_PAYLOAD_SIZE];  ///< Left adaptive-trigger effect payload.
-    std::uint8_t right[DS_EFFECT_PAYLOAD_SIZE];  ///< Right adaptive-trigger effect payload.
   };
 
   /**
@@ -1320,114 +1286,85 @@ namespace stream {
   }
 
   /**
+   * @brief Fill in a control message's header, encrypt it and send it to the client.
+   * @param session The session object.
+   * @param type_index Index of the message type in packetTypes.
+   * @param plaintext The control message, complete apart from its header.
+   * @param name What the message is, for the log.
+   * @return 0 on success.
+   */
+  template<class T>
+  int send_control_message(session_t *session, int type_index, T &plaintext, const std::string_view &name) {
+    if (!session->control.peer) {
+      BOOST_LOG(warning) << "Couldn't send "sv << name << ", still waiting for PING from Moonlight"sv;
+      return -1;
+    }
+
+    plaintext.header.type = packetTypes[type_index];
+    plaintext.header.payloadLength = sizeof(plaintext) - sizeof(control_header_v2);
+
+    std::array<std::uint8_t, sizeof(control_encrypted_t) + crypto::cipher::round_to_pkcs7_padded(sizeof(plaintext)) + crypto::cipher::tag_size>
+      encrypted_payload;
+
+    const auto payload = encode_control(session, util::view(plaintext), encrypted_payload);
+    if (session->broadcast_ref->control_server.send(payload, session->control.peer)) {
+      TUPLE_2D(port, addr, platf::from_sockaddr_ex((sockaddr *) &session->control.peer->address.address));
+      BOOST_LOG(warning) << "Couldn't send "sv << name << " to ["sv << addr << ':' << port << ']';
+      return -1;
+    }
+
+    return 0;
+  }
+
+  /**
    * @brief Pass gamepad feedback data back to the client.
    * @param session The session object.
    * @param msg The message to pass.
    * @return 0 on success.
    */
   int send_feedback_msg(session_t *session, platf::gamepad_feedback_msg_t &msg) {
-    if (!session->control.peer) {
-      BOOST_LOG(warning) << "Couldn't send gamepad feedback data, still waiting for PING from Moonlight"sv;
-      // Still waiting for PING from Moonlight
-      return -1;
+    constexpr auto name = "gamepad feedback"sv;
+
+    switch (msg.type) {
+      case platf::gamepad_feedback_e::rumble:
+        {
+          auto &data = msg.data.rumble;
+          control_rumble_t plaintext {};
+          plaintext.useless = 0xC0FFEE;
+          plaintext.id = util::endian::little(msg.id);
+          plaintext.lowfreq = util::endian::little(data.lowfreq);
+          plaintext.highfreq = util::endian::little(data.highfreq);
+
+          BOOST_LOG(verbose) << "Rumble: "sv << msg.id << " :: "sv << util::hex(data.lowfreq).to_string_view() << " :: "sv << util::hex(data.highfreq).to_string_view();
+          return send_control_message(session, IDX_RUMBLE_DATA, plaintext, name);
+        }
+      case platf::gamepad_feedback_e::set_motion_event_state:
+        {
+          auto &data = msg.data.motion_event_state;
+          control_set_motion_event_t plaintext {};
+          plaintext.id = util::endian::little(msg.id);
+          plaintext.reportrate = util::endian::little(data.report_rate);
+          plaintext.type = data.motion_type;
+
+          BOOST_LOG(verbose) << "Motion event state: "sv << msg.id << " :: "sv << util::hex(data.report_rate).to_string_view() << " :: "sv << util::hex(data.motion_type).to_string_view();
+          return send_control_message(session, IDX_SET_MOTION_EVENT, plaintext, name);
+        }
+      case platf::gamepad_feedback_e::set_rgb_led:
+        {
+          auto &data = msg.data.rgb_led;
+          control_set_rgb_led_t plaintext {};
+          plaintext.id = util::endian::little(msg.id);
+          plaintext.r = data.r;
+          plaintext.g = data.g;
+          plaintext.b = data.b;
+
+          BOOST_LOG(verbose) << "RGB: "sv << msg.id << " :: "sv << util::hex(data.r).to_string_view() << util::hex(data.g).to_string_view() << util::hex(data.b).to_string_view();
+          return send_control_message(session, IDX_SET_RGB_LED, plaintext, name);
+        }
     }
 
-    std::string payload;
-    if (msg.type == platf::gamepad_feedback_e::rumble) {
-      control_rumble_t plaintext;
-      plaintext.header.type = packetTypes[IDX_RUMBLE_DATA];
-      plaintext.header.payloadLength = sizeof(plaintext) - sizeof(control_header_v2);
-
-      auto &data = msg.data.rumble;
-
-      plaintext.useless = 0xC0FFEE;
-      plaintext.id = util::endian::little(msg.id);
-      plaintext.lowfreq = util::endian::little(data.lowfreq);
-      plaintext.highfreq = util::endian::little(data.highfreq);
-
-      BOOST_LOG(verbose) << "Rumble: "sv << msg.id << " :: "sv << util::hex(data.lowfreq).to_string_view() << " :: "sv << util::hex(data.highfreq).to_string_view();
-      std::array<std::uint8_t, sizeof(control_encrypted_t) + crypto::cipher::round_to_pkcs7_padded(sizeof(plaintext)) + crypto::cipher::tag_size>
-        encrypted_payload;
-
-      payload = encode_control(session, util::view(plaintext), encrypted_payload);
-    } else if (msg.type == platf::gamepad_feedback_e::rumble_triggers) {
-      control_rumble_triggers_t plaintext;
-      plaintext.header.type = packetTypes[IDX_RUMBLE_TRIGGER_DATA];
-      plaintext.header.payloadLength = sizeof(plaintext) - sizeof(control_header_v2);
-
-      auto &data = msg.data.rumble_triggers;
-
-      plaintext.id = util::endian::little(msg.id);
-      plaintext.left = util::endian::little(data.left_trigger);
-      plaintext.right = util::endian::little(data.right_trigger);
-
-      BOOST_LOG(verbose) << "Rumble triggers: "sv << msg.id << " :: "sv << util::hex(data.left_trigger).to_string_view() << " :: "sv << util::hex(data.right_trigger).to_string_view();
-      std::array<std::uint8_t, sizeof(control_encrypted_t) + crypto::cipher::round_to_pkcs7_padded(sizeof(plaintext)) + crypto::cipher::tag_size>
-        encrypted_payload;
-
-      payload = encode_control(session, util::view(plaintext), encrypted_payload);
-    } else if (msg.type == platf::gamepad_feedback_e::set_motion_event_state) {
-      control_set_motion_event_t plaintext;
-      plaintext.header.type = packetTypes[IDX_SET_MOTION_EVENT];
-      plaintext.header.payloadLength = sizeof(plaintext) - sizeof(control_header_v2);
-
-      auto &data = msg.data.motion_event_state;
-
-      plaintext.id = util::endian::little(msg.id);
-      plaintext.reportrate = util::endian::little(data.report_rate);
-      plaintext.type = data.motion_type;
-
-      BOOST_LOG(verbose) << "Motion event state: "sv << msg.id << " :: "sv << util::hex(data.report_rate).to_string_view() << " :: "sv << util::hex(data.motion_type).to_string_view();
-      std::array<std::uint8_t, sizeof(control_encrypted_t) + crypto::cipher::round_to_pkcs7_padded(sizeof(plaintext)) + crypto::cipher::tag_size>
-        encrypted_payload;
-
-      payload = encode_control(session, util::view(plaintext), encrypted_payload);
-    } else if (msg.type == platf::gamepad_feedback_e::set_rgb_led) {
-      control_set_rgb_led_t plaintext;
-      plaintext.header.type = packetTypes[IDX_SET_RGB_LED];
-      plaintext.header.payloadLength = sizeof(plaintext) - sizeof(control_header_v2);
-
-      auto &data = msg.data.rgb_led;
-
-      plaintext.id = util::endian::little(msg.id);
-      plaintext.r = data.r;
-      plaintext.g = data.g;
-      plaintext.b = data.b;
-
-      BOOST_LOG(verbose) << "RGB: "sv << msg.id << " :: "sv << util::hex(data.r).to_string_view() << util::hex(data.g).to_string_view() << util::hex(data.b).to_string_view();
-      std::array<std::uint8_t, sizeof(control_encrypted_t) + crypto::cipher::round_to_pkcs7_padded(sizeof(plaintext)) + crypto::cipher::tag_size>
-        encrypted_payload;
-
-      payload = encode_control(session, util::view(plaintext), encrypted_payload);
-    } else if (msg.type == platf::gamepad_feedback_e::set_adaptive_triggers) {
-      control_adaptive_triggers_t plaintext;
-      plaintext.header.type = packetTypes[IDX_SET_ADAPTIVE_TRIGGERS];
-      plaintext.header.payloadLength = sizeof(plaintext) - sizeof(control_header_v2);
-
-      plaintext.id = util::endian::little(msg.id);
-      plaintext.event_flags = msg.data.adaptive_triggers.event_flags;
-      plaintext.type_left = msg.data.adaptive_triggers.type_left;
-      std::ranges::copy(msg.data.adaptive_triggers.left, plaintext.left);
-      plaintext.type_right = msg.data.adaptive_triggers.type_right;
-      std::ranges::copy(msg.data.adaptive_triggers.right, plaintext.right);
-
-      std::array<std::uint8_t, sizeof(control_encrypted_t) + crypto::cipher::round_to_pkcs7_padded(sizeof(plaintext)) + crypto::cipher::tag_size>
-        encrypted_payload;
-
-      payload = encode_control(session, util::view(plaintext), encrypted_payload);
-    } else {
-      BOOST_LOG(error) << "Unknown gamepad feedback message type"sv;
-      return -1;
-    }
-
-    if (session->broadcast_ref->control_server.send(payload, session->control.peer)) {
-      TUPLE_2D(port, addr, platf::from_sockaddr_ex((sockaddr *) &session->control.peer->address.address));
-      BOOST_LOG(warning) << "Couldn't send gamepad feedback to ["sv << addr << ':' << port << ']';
-
-      return -1;
-    }
-
-    return 0;
+    BOOST_LOG(error) << "Unknown gamepad feedback message type"sv;
+    return -1;
   }
 
   /**
@@ -1438,27 +1375,11 @@ namespace stream {
    * @return 0 when the control message is queued; nonzero when no control peer is ready.
    */
   int send_hdr_mode(session_t *session, video::hdr_info_t hdr_info) {
-    if (!session->control.peer) {
-      BOOST_LOG(warning) << "Couldn't send HDR mode, still waiting for PING from Moonlight"sv;
-      // Still waiting for PING from Moonlight
-      return -1;
-    }
-
     control_hdr_mode_t plaintext {};
-    plaintext.header.type = packetTypes[IDX_HDR_MODE];
-    plaintext.header.payloadLength = sizeof(control_hdr_mode_t) - sizeof(control_header_v2);
-
     plaintext.enabled = hdr_info->enabled;
     plaintext.metadata = hdr_info->metadata;
 
-    std::array<std::uint8_t, sizeof(control_encrypted_t) + crypto::cipher::round_to_pkcs7_padded(sizeof(plaintext)) + crypto::cipher::tag_size>
-      encrypted_payload;
-
-    auto payload = encode_control(session, util::view(plaintext), encrypted_payload);
-    if (session->broadcast_ref->control_server.send(payload, session->control.peer)) {
-      TUPLE_2D(port, addr, platf::from_sockaddr_ex((sockaddr *) &session->control.peer->address.address));
-      BOOST_LOG(warning) << "Couldn't send HDR mode to ["sv << addr << ':' << port << ']';
-
+    if (send_control_message(session, IDX_HDR_MODE, plaintext, "HDR mode"sv)) {
       return -1;
     }
 
@@ -3010,9 +2931,6 @@ namespace stream {
         // effect of being read.
         caracal_bridge::notify_stream_state(false);
         stream_commands::stop();
-#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-        system_tray::update_tray_stopped();
-#endif
         display_helper_integration::clear_pending_apply();
 
         // Unconditional, and ahead of the display revert below: the user
@@ -3039,12 +2957,7 @@ namespace stream {
         if (config::video.dd.config_revert_on_disconnect) {
           // Nothing to wind down afterwards: display_helper_integration clears its
           // active session on every REVERT dispatch path of its own accord.
-          (void) platf::virtual_display_cleanup::run(
-            "rtsp_session_end",
-            true,
-            platf::virtual_display_cleanup::revert_order_t::remove_before_restore,
-            true
-          );
+          platf::virtual_display_cleanup::run("rtsp_session_end");
         } else {
           // The display stays, but its recovery monitor must not: if Windows drops the
           // display later, the monitor would recreate it and re-apply this ended
@@ -3129,9 +3042,6 @@ namespace stream {
         // Earlier versions could leave their color profile on the streamed
         // display, and a virtual display is only reachable during a stream.
         platf::color_profile_recovery::run_for_session();
-#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-        system_tray::update_tray_playing();
-#endif
       }
 
       return 0;

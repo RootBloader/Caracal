@@ -10,11 +10,9 @@
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <chrono>
-#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
-#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -31,20 +29,14 @@ namespace statefile {
     namespace fs = std::filesystem;
     namespace pt = boost::property_tree;
 
-    std::once_flag migration_once;
-
-    enum class json_load_result_e {
-      loaded,   ///< File existed and parsed cleanly.
-      missing,  ///< File (or its content) was absent/blank; safe to create fresh.
-      corrupt,  ///< File was readable but its content was not valid JSON; safe to discard and recreate.
-      failed,   ///< File could not be inspected/opened (I/O, permission, or not-a-regular-file); do NOT overwrite.
-    };
+    /// Held for a whole read, or a whole read/change/write, of the state file.
+    std::mutex state_mutex;
 
     /**
      * @brief Best-effort rename of an unparseable state file out of the way so a
      *        fresh, valid file can replace it. Preserves the bad copy for forensics.
      *
-     * Callers hold state_mutex() during their read/modify/write transaction, so this
+     * Callers hold state_mutex during their read/modify/write transaction, so this
      * runs serialized with respect to other writers of the same file.
      */
     void quarantine_corrupt_state(const fs::path &path) {
@@ -75,160 +67,6 @@ namespace statefile {
         return inserted->second;
       }
       return it->second;
-    }
-
-    json_load_result_e load_tree_for_update(const fs::path &path, pt::ptree &out) {
-      out = {};
-      if (path.empty()) {
-        BOOST_LOG(error) << "statefile: refusing to update empty state path";
-        return json_load_result_e::failed;
-      }
-
-      std::error_code ec;
-      if (!fs::exists(path, ec)) {
-        if (ec) {
-          BOOST_LOG(error) << "statefile: unable to inspect "sv << path.string() << ": "sv << ec.message();
-          return json_load_result_e::failed;
-        }
-        return json_load_result_e::missing;
-      }
-
-      if (!fs::is_regular_file(path, ec) || ec) {
-        if (ec) {
-          BOOST_LOG(error) << "statefile: unable to inspect "sv << path.string() << ": "sv << ec.message();
-        } else {
-          BOOST_LOG(error) << "statefile: refusing to update non-file state path "sv << path.string();
-        }
-        return json_load_result_e::failed;
-      }
-
-      // Read the raw bytes ourselves so we can tell an I/O/permission failure
-      // (which must NOT clobber the on-disk state) apart from genuinely malformed
-      // content (which is safe to discard and recreate). boost::read_json folds
-      // both cases into a single json_parser_error, so it cannot disambiguate them.
-      // The read is done by size and validated against gcount so that a truncated
-      // or failed read is reported as 'failed' (refuse), never mistaken for corrupt.
-      std::string content;
-      {
-        std::ifstream in(path, std::ios::binary);
-        if (!in.is_open()) {
-          BOOST_LOG(error) << "statefile: refusing to update "sv << path.string()
-                           << " - could not open it for reading"sv;
-          return json_load_result_e::failed;
-        }
-        in.seekg(0, std::ios::end);
-        const std::streamoff size = in.tellg();
-        if (size < 0) {
-          BOOST_LOG(error) << "statefile: refusing to update "sv << path.string()
-                           << " - could not determine file size"sv;
-          return json_load_result_e::failed;
-        }
-        if (size > 0) {
-          in.seekg(0, std::ios::beg);
-          content.resize(static_cast<size_t>(size));
-          in.read(content.data(), size);
-          if (in.bad() || in.gcount() != size) {
-            BOOST_LOG(error) << "statefile: refusing to update "sv << path.string()
-                             << " - read error or short read"sv;
-            return json_load_result_e::failed;
-          }
-        }
-      }
-
-      // Strip a leading UTF-8 BOM so a BOM-prefixed but otherwise valid file is
-      // parsed (and preserved) rather than discarded as corrupt.
-      if (content.size() >= 3 &&
-          static_cast<unsigned char>(content[0]) == 0xEF &&
-          static_cast<unsigned char>(content[1]) == 0xBB &&
-          static_cast<unsigned char>(content[2]) == 0xBF) {
-        content.erase(0, 3);
-      }
-
-      // A blank/whitespace-only file is a benign partial-write artifact; treat it
-      // like a missing file so the caller recreates valid content.
-      if (content.find_first_not_of(" \t\r\n\f\v"sv) == std::string::npos) {
-        return json_load_result_e::missing;
-      }
-
-      try {
-        pt::ptree parsed;
-        std::istringstream is(content);
-        pt::read_json(is, parsed);
-        out = std::move(parsed);
-        return json_load_result_e::loaded;
-      } catch (const std::exception &e) {
-        // Readable but not valid JSON: discard it so the user is not permanently
-        // wedged (e.g. an un-dismissable crash banner) by a single bad file.
-        BOOST_LOG(error) << "statefile: "sv << path.string()
-                         << " contains malformed JSON ("sv << e.what()
-                         << "); quarantining it and recreating from current state"sv;
-        quarantine_corrupt_state(path);
-        return json_load_result_e::corrupt;
-      }
-    }
-
-    bool load_tree_if_exists(const fs::path &path, pt::ptree &out) {
-      if (!fs::exists(path)) {
-        return false;
-      }
-      try {
-        pt::read_json(path.string(), out);
-        return true;
-      } catch (const std::exception &e) {
-        BOOST_LOG(warning) << "statefile: failed to read "sv << path.string() << ": "sv << e.what();
-        return false;
-      }
-    }
-
-    void write_tree(const fs::path &path, const pt::ptree &tree) {
-      write_json_atomic(path.string(), tree);
-    }
-
-    bool parse_json_file(const fs::path &path, pt::ptree *tree = nullptr) {
-      try {
-        pt::ptree parsed;
-        pt::read_json(path.string(), parsed);
-        if (tree) {
-          *tree = std::move(parsed);
-        }
-        return true;
-      } catch (...) {
-        return false;
-      }
-    }
-
-    bool parse_json_string(const std::string &contents) {
-      try {
-        std::istringstream in(contents);
-        pt::ptree parsed;
-        pt::read_json(in, parsed);
-        return true;
-      } catch (...) {
-        return false;
-      }
-    }
-
-    bool path_exists_or_may_be_access_denied(const fs::path &path) {
-      if (path.empty()) {
-        return false;
-      }
-
-      const auto wide_path = path.wstring();
-      const DWORD attributes = GetFileAttributesW(wide_path.c_str());
-      if (attributes != INVALID_FILE_ATTRIBUTES) {
-        return true;
-      }
-
-      switch (GetLastError()) {
-        case ERROR_FILE_NOT_FOUND:
-        case ERROR_PATH_NOT_FOUND:
-        case ERROR_INVALID_NAME:
-          return false;
-        default:
-          // Access-denied and sharing failures are exactly the cases this
-          // repair path is meant to address. Try the ACL API anyway.
-          return true;
-      }
     }
 
     void clear_readonly_attribute(const fs::path &path) {
@@ -317,208 +155,120 @@ namespace statefile {
       BOOST_LOG(info) << "statefile: took ownership of "sv << path.string() << " to repair permissions"sv;
       return true;
     }
-
-    bool enable_acl_inheritance_once(const fs::path &path) {
-      const auto wide_path = path.wstring();
-      PSECURITY_DESCRIPTOR security_descriptor = nullptr;
-      PACL current_dacl = nullptr;
-      DWORD status = GetNamedSecurityInfoW(
-        const_cast<LPWSTR>(wide_path.c_str()),
-        SE_FILE_OBJECT,
-        DACL_SECURITY_INFORMATION,
-        nullptr,
-        nullptr,
-        &current_dacl,
-        nullptr,
-        &security_descriptor
-      );
-      auto free_security_descriptor = util::fail_guard([&security_descriptor]() {
-        if (security_descriptor) {
-          LocalFree(security_descriptor);
-        }
-      });
-
-      if (status == ERROR_SUCCESS && current_dacl) {
-        status = SetNamedSecurityInfoW(
-          const_cast<LPWSTR>(wide_path.c_str()),
-          SE_FILE_OBJECT,
-          DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION,
-          nullptr,
-          nullptr,
-          current_dacl,
-          nullptr
-        );
-        if (status == ERROR_SUCCESS) {
-          BOOST_LOG(debug) << "statefile: restored inherited ACLs for "sv << path.string();
-          return true;
-        }
-
-        BOOST_LOG(warning) << "statefile: failed to restore inherited ACLs for "sv << path.string()
-                           << " (error="sv << status << ')';
-        return false;
-      }
-      if (status == ERROR_SUCCESS) {
-        status = ERROR_INVALID_ACL;
-      }
-
-      // If the current DACL cannot be read, do not pass a null DACL together
-      // with DACL_SECURITY_INFORMATION. Only try to clear the protected-DACL
-      // bit; this avoids accidentally granting Everyone full access.
-      const DWORD unprotect_status = SetNamedSecurityInfoW(
-        const_cast<LPWSTR>(wide_path.c_str()),
-        SE_FILE_OBJECT,
-        UNPROTECTED_DACL_SECURITY_INFORMATION,
-        nullptr,
-        nullptr,
-        nullptr,
-        nullptr
-      );
-      if (unprotect_status == ERROR_SUCCESS) {
-        BOOST_LOG(debug) << "statefile: restored inherited ACLs for "sv << path.string();
-        return true;
-      }
-
-      BOOST_LOG(warning) << "statefile: failed to inspect/restore inherited ACLs for "sv << path.string()
-                         << " (get_error="sv << status << ", set_error="sv << unprotect_status << ')';
-      return false;
-    }
-
-    bool enable_acl_inheritance(const fs::path &path) {
-      if (!path_exists_or_may_be_access_denied(path)) {
-        return false;
-      }
-
-      // A read-only attribute blocks atomic replaces independently of the DACL, so
-      // clear it whenever we touch a config path during repair.
-      clear_readonly_attribute(path);
-
-      if (enable_acl_inheritance_once(path)) {
-        return true;
-      }
-
-      // The DACL could not be read or rewritten (likely foreign ownership). Take
-      // ownership as SYSTEM and retry once before giving up.
-      if (take_ownership_as_system(path) && enable_acl_inheritance_once(path)) {
-        BOOST_LOG(info) << "statefile: repaired ACLs for "sv << path.string() << " after taking ownership"sv;
-        return true;
-      }
-      return false;
-    }
-
-    std::wstring normalized_path_key(fs::path path) {
-      path = fs::absolute(path).lexically_normal();
-      path.make_preferred();
-
-      auto key = path.wstring();
-      std::transform(key.begin(), key.end(), key.begin(), [](wchar_t ch) {
-        return static_cast<wchar_t>(std::towlower(ch));
-      });
-      return key;
-    }
-
-    bool path_is_at_or_under(const fs::path &candidate, const fs::path &root) {
-      if (candidate.empty() || root.empty()) {
-        return false;
-      }
-
-      try {
-        auto candidate_key = normalized_path_key(candidate);
-        auto root_key = normalized_path_key(root);
-        while (root_key.size() > 3 && (root_key.back() == L'\\' || root_key.back() == L'/')) {
-          root_key.pop_back();
-        }
-
-        if (candidate_key == root_key) {
-          return true;
-        }
-
-        if (candidate_key.size() <= root_key.size() || candidate_key.compare(0, root_key.size(), root_key) != 0) {
-          return false;
-        }
-
-        const wchar_t separator = candidate_key[root_key.size()];
-        return separator == L'\\' || separator == L'/';
-      } catch (const std::exception &e) {
-        BOOST_LOG(warning) << "statefile: failed to normalize ACL repair path "
-                           << candidate.string() << " under " << root.string()
-                           << ": "sv << e.what();
-        return false;
-      }
-    }
-
-    void add_root_from_file(std::set<fs::path> &roots, const std::string &path) {
-      if (path.empty()) {
-        return;
-      }
-
-      fs::path candidate {path};
-      const auto parent = candidate.parent_path();
-      if (!parent.empty()) {
-        roots.insert(parent);
-      }
-    }
-
-    bool is_in_any_root(const fs::path &path, const std::set<fs::path> &roots) {
-      return std::any_of(roots.begin(), roots.end(), [&](const fs::path &root) {
-        return path_is_at_or_under(path, root);
-      });
-    }
-
-    void add_file_if_in_root(std::set<fs::path> &files, const std::set<fs::path> &roots, const std::string &path) {
-      if (path.empty()) {
-        return;
-      }
-
-      fs::path candidate {path};
-      if (is_in_any_root(candidate, roots)) {
-        files.insert(candidate);
-      }
-    }
   }  // namespace
 
-  std::mutex &state_mutex() {
-    static std::mutex mutex;
-    return mutex;
-  }
-
-  void write_json_atomic(const std::string &path, const pt::ptree &tree) {
+  bool load_tree(const fs::path &path, pt::ptree &out) {
+    out = {};
     if (path.empty()) {
-      throw std::runtime_error("atomic JSON write path is empty");
+      BOOST_LOG(error) << "statefile: the state path is empty";
+      return false;
     }
 
-    std::ostringstream out;
-    pt::write_json(out, tree);
-    const std::string contents = out.str();
-    if (!parse_json_string(contents)) {
-      throw std::runtime_error("refusing to write malformed JSON");
+    std::error_code ec;
+    if (!fs::exists(path, ec)) {
+      if (ec) {
+        BOOST_LOG(error) << "statefile: unable to inspect "sv << path.string() << ": "sv << ec.message();
+        return false;
+      }
+      return true;
     }
 
-    const fs::path target(path);
-    if (file_handler::write_file(path.c_str(), contents) != 0) {
-      throw std::runtime_error("atomic JSON write failed");
+    if (!fs::is_regular_file(path, ec) || ec) {
+      if (ec) {
+        BOOST_LOG(error) << "statefile: unable to inspect "sv << path.string() << ": "sv << ec.message();
+      } else {
+        BOOST_LOG(error) << "statefile: "sv << path.string() << " isn't a file"sv;
+      }
+      return false;
     }
 
-    if (!parse_json_file(target)) {
-      throw std::runtime_error("atomic JSON write verification failed");
+    // Read the raw bytes ourselves so we can tell an I/O/permission failure
+    // (which must NOT clobber the on-disk state) apart from genuinely malformed
+    // content (which is safe to discard and recreate). boost::read_json folds
+    // both cases into a single json_parser_error, so it cannot disambiguate them.
+    // The read is done by size and validated against gcount so that a truncated
+    // or failed read is refused, never mistaken for corrupt.
+    std::string content;
+    {
+      std::ifstream in(path, std::ios::binary);
+      if (!in.is_open()) {
+        BOOST_LOG(error) << "statefile: could not open "sv << path.string() << " for reading"sv;
+        return false;
+      }
+      in.seekg(0, std::ios::end);
+      const std::streamoff size = in.tellg();
+      if (size < 0) {
+        BOOST_LOG(error) << "statefile: could not determine the size of "sv << path.string();
+        return false;
+      }
+      if (size > 0) {
+        in.seekg(0, std::ios::beg);
+        content.resize(static_cast<size_t>(size));
+        in.read(content.data(), size);
+        if (in.bad() || in.gcount() != size) {
+          BOOST_LOG(error) << "statefile: read error or short read on "sv << path.string();
+          return false;
+        }
+      }
+    }
+
+    // Strip a leading UTF-8 BOM so a BOM-prefixed but otherwise valid file is
+    // parsed (and preserved) rather than discarded as corrupt.
+    if (content.size() >= 3 &&
+        static_cast<unsigned char>(content[0]) == 0xEF &&
+        static_cast<unsigned char>(content[1]) == 0xBB &&
+        static_cast<unsigned char>(content[2]) == 0xBF) {
+      content.erase(0, 3);
+    }
+
+    // A blank/whitespace-only file is a benign partial-write artifact; treat it
+    // like a missing file so the caller recreates valid content.
+    if (content.find_first_not_of(" \t\r\n\f\v"sv) == std::string::npos) {
+      return true;
+    }
+
+    try {
+      pt::ptree parsed;
+      std::istringstream is(content);
+      pt::read_json(is, parsed);
+      out = std::move(parsed);
+      return true;
+    } catch (const std::exception &e) {
+      BOOST_LOG(error) << "statefile: "sv << path.string()
+                       << " contains malformed JSON ("sv << e.what()
+                       << "); quarantining it and recreating from current state"sv;
+      quarantine_corrupt_state(path);
+      return true;
     }
   }
 
-  bool load_json_for_update(const std::string &path, pt::ptree &tree) {
-    return load_tree_for_update(fs::path(path), tree) != json_load_result_e::failed;
-  }
+  bool save_tree(const fs::path &path, const pt::ptree &tree) {
+    try {
+      std::ostringstream out;
+      pt::write_json(out, tree);
+      const std::string contents = out.str();
 
-  const std::string &sunshine_state_path() {
-    return config::nvhttp.file_state;
+      pt::ptree parsed;
+      std::istringstream in(contents);
+      pt::read_json(in, parsed);
+      if (file_handler::write_file(path.string().c_str(), contents) != 0) {
+        throw std::runtime_error("the file could not be replaced");
+      }
+      pt::read_json(path.string(), parsed);
+      return true;
+    } catch (const std::exception &e) {
+      BOOST_LOG(error) << "statefile: failed to write "sv << path.string() << ": "sv << e.what();
+      return false;
+    }
   }
 
   const std::string &caracal_state_path() {
     if (!config::nvhttp.caracal_file_state.empty()) {
       // This file was called vibeshine_state.json until the rename. It holds virtual
-      // display ownership and the snapshot exclusion list, so an install that upgrades
-      // into the new name and finds nothing there has forgotten which displays are its
-      // own. Move the old file across once, and
-      // only when the new name does not already exist -- a failure here is not fatal,
-      // it just means starting from an empty state.
+      // display ownership, so an install that upgrades into the new name and finds
+      // nothing there has forgotten which displays are its own. Move the old file
+      // across once, and only when the new name does not already exist. A failure is
+      // not fatal: it means starting from an empty state.
       static std::once_flag migrate_once;
       std::call_once(migrate_once, [] {
         const fs::path new_path(config::nvhttp.caracal_file_state);
@@ -733,321 +483,132 @@ namespace statefile {
     return true;
   }
 
-  void repair_config_permissions() {
-    std::set<fs::path> config_roots;
-    std::set<fs::path> config_files;
-
-    add_root_from_file(config_roots, config::nvhttp.file_state);
-    add_root_from_file(config_roots, config::nvhttp.caracal_file_state);
-
-    add_file_if_in_root(config_files, config_roots, config::sunshine.config_file);
-    add_file_if_in_root(config_files, config_roots, config::nvhttp.file_state);
-    add_file_if_in_root(config_files, config_roots, config::nvhttp.caracal_file_state);
-
-    static constexpr std::string_view known_config_files[] {
-      "sunshine_state.json"sv,
-      "caracal_state.json"sv,
-      "vibeshine_state.json"sv,  // pre-rename name; still hardened until the migration moves it
-      "sunshine.conf"sv,
-    };
-
-    for (const auto &dir : config_roots) {
-      enable_acl_inheritance(dir);
-      for (const auto name : known_config_files) {
-        config_files.insert(dir / std::string {name});
+  namespace {
+    /**
+     * @brief Read one entry of Caracal's state file.
+     *
+     * @param key Entry under the file's root.
+     * @return The entry, or nothing when the file or the entry is missing.
+     */
+    std::optional<pt::ptree> read_state(const char *key) {
+      const auto &path_str = caracal_state_path();
+      if (path_str.empty()) {
+        return std::nullopt;
       }
+
+      std::lock_guard<std::mutex> guard(state_mutex);
+      pt::ptree root;
+      if (!load_tree(fs::path(path_str), root)) {
+        return std::nullopt;
+      }
+      if (const auto entry = root.get_child_optional(std::string {"root."} + key)) {
+        return *entry;
+      }
+      return std::nullopt;
     }
 
-    for (const auto &path : config_files) {
-      enable_acl_inheritance(path);
+    /**
+     * @brief Change Caracal's state file.
+     *
+     * @param edit Changes the file's root. Returns false to leave the file as it is.
+     * @return True when the change was written.
+     */
+    template<class Edit>
+    bool update_state(Edit &&edit) {
+      const auto &path_str = caracal_state_path();
+      if (path_str.empty()) {
+        return false;
+      }
+
+      std::lock_guard<std::mutex> guard(state_mutex);
+      const fs::path path(path_str);
+      pt::ptree root;
+      return load_tree(path, root) && edit(ensure_root(root)) && save_tree(path, root);
     }
 
-    // Re-harden the private credentials directory (host TLS key) so that re-enabling
-    // inheritance above cannot cascade a Users:(RX) ACE into it, and so an upgrade
-    // that skipped the installer's icacls hardening is still secured at startup.
-    for (const auto &dir : config_roots) {
-      (void) secure_private_directory((dir / "credentials").string());
-    }
-  }
-
-  void migrate_recent_state_keys() {
-    std::call_once(migration_once, [] {
-      const fs::path old_path = sunshine_state_path();
-      const fs::path new_path = caracal_state_path();
-
-      if (old_path.empty() || new_path.empty() || old_path == new_path) {
-        return;
-      }
-
-      std::lock_guard<std::mutex> guard(state_mutex());
-
-      pt::ptree old_tree;
-      const auto old_load_result = load_tree_for_update(old_path, old_tree);
-      if (old_load_result == json_load_result_e::failed) {
-        return;
-      }
-
-      pt::ptree new_tree;
-      const auto new_load_result = load_tree_for_update(new_path, new_tree);
-      if (new_load_result == json_load_result_e::failed) {
-        return;
-      }
-
-      bool old_modified = false;
-      bool new_modified = false;
-
-      if (old_load_result == json_load_result_e::loaded) {
-        auto old_root_it = old_tree.find("root");
-        if (old_root_it != old_tree.not_found()) {
-          auto &old_root = old_root_it->second;
-
-          auto move_child = [&](const std::string &key) {
-            auto child_it = old_root.find(key);
-            if (child_it == old_root.not_found()) {
-              return;
-            }
-            auto &new_root = ensure_root(new_tree);
-            if (new_root.find(key) == new_root.not_found()) {
-              new_root.put_child(key, child_it->second);
-              new_modified = true;
-            }
-            old_root.erase(old_root.to_iterator(child_it));
-            old_modified = true;
-          };
-
-          move_child("api_tokens");
-          move_child("session_tokens");
-
-          if (auto last = old_root.get_optional<std::string>("last_notified_version")) {
-            auto &new_root = ensure_root(new_tree);
-            if (!new_root.get_optional<std::string>("last_notified_version")) {
-              new_root.put("last_notified_version", *last);
-              new_modified = true;
-            }
-            old_root.erase("last_notified_version");
-            old_modified = true;
-          }
+    std::vector<std::string> device_ids(const pt::ptree &entry) {
+      std::vector<std::string> ids;
+      for (const auto &item : entry) {
+        if (auto id = item.second.get_value<std::string>(""); !id.empty()) {
+          ids.push_back(std::move(id));
         }
       }
-
-      if (new_modified) {
-        try {
-          write_tree(new_path, new_tree);
-        } catch (const std::exception &e) {
-          BOOST_LOG(error) << "statefile: failed to write "sv << new_path.string() << ": "sv << e.what();
-        }
-      }
-      if (old_modified) {
-        try {
-          write_tree(old_path, old_tree);
-        } catch (const std::exception &e) {
-          BOOST_LOG(error) << "statefile: failed to write "sv << old_path.string() << ": "sv << e.what();
-        }
-      }
-    });
-  }
-
-  void save_snapshot_exclude_devices(const std::vector<std::string> &devices) {
-    migrate_recent_state_keys();
-    const auto &path_str = caracal_state_path();
-    if (path_str.empty()) {
-      BOOST_LOG(warning) << "statefile: cannot save snapshot exclusions - Caracal state path is empty";
-      return;
+      return ids;
     }
 
-    std::lock_guard<std::mutex> guard(state_mutex());
-    const fs::path path(path_str);
-
-    pt::ptree root;
-    if (load_tree_for_update(path, root) == json_load_result_e::failed) {
-      return;
+    void erase_state(const char *key) {
+      (void) update_state([&](pt::ptree &state) {
+        state.erase(key);
+        return true;
+      });
     }
-
-    // Build the exclusion list as a property tree array
-    pt::ptree exclusions_pt;
-    for (const auto &device_id : devices) {
-      if (!device_id.empty()) {
-        pt::ptree item;
-        item.put_value(device_id);
-        exclusions_pt.push_back({"", item});
-      }
-    }
-
-    auto &root_node = ensure_root(root);
-    root_node.put_child("snapshot_exclude_devices", exclusions_pt);
-
-    try {
-      write_tree(path, root);
-    } catch (const std::exception &e) {
-      BOOST_LOG(error) << "statefile: failed to write "sv << path.string() << ": "sv << e.what();
-      return;
-    }
-    BOOST_LOG(info) << "statefile: persisted " << devices.size() << " snapshot exclusion device(s) to Caracal state";
-  }
-
-  std::vector<std::string> load_snapshot_exclude_devices() {
-    migrate_recent_state_keys();
-    const auto &path_str = caracal_state_path();
-    if (path_str.empty()) {
-      return {};
-    }
-
-    std::lock_guard<std::mutex> guard(state_mutex());
-    const fs::path path(path_str);
-
-    pt::ptree root;
-    if (!load_tree_if_exists(path, root)) {
-      return {};
-    }
-
-    std::vector<std::string> devices;
-    try {
-      auto root_node_opt = root.get_child_optional("root");
-      if (!root_node_opt) {
-        return {};
-      }
-      auto exclusions_opt = root_node_opt->get_child_optional("snapshot_exclude_devices");
-      if (!exclusions_opt) {
-        return {};
-      }
-      for (const auto &item : *exclusions_opt) {
-        const auto device_id = item.second.get_value<std::string>("");
-        if (!device_id.empty()) {
-          devices.push_back(device_id);
-        }
-      }
-    } catch (const std::exception &e) {
-      BOOST_LOG(warning) << "statefile: failed to parse snapshot exclusions: " << e.what();
-    }
-    return devices;
-  }
+  }  // namespace
 
   void remember_virtual_display_device(const std::string &device_id) {
     if (device_id.empty()) {
       return;
     }
-    migrate_recent_state_keys();
-    const auto &path_str = caracal_state_path();
-    if (path_str.empty()) {
-      return;
-    }
-
-    std::lock_guard<std::mutex> guard(state_mutex());
-    const fs::path path(path_str);
-
-    pt::ptree root;
-    if (load_tree_for_update(path, root) == json_load_result_e::failed) {
-      return;
-    }
-
-    auto &root_node = ensure_root(root);
     std::vector<std::string> devices;
-    if (auto devices_opt = root_node.get_child_optional("virtual_display_devices")) {
-      for (const auto &item : *devices_opt) {
-        const auto id = item.second.get_value<std::string>("");
-        if (!id.empty()) {
-          devices.push_back(id);
+    const bool updated = update_state([&](pt::ptree &state) {
+      if (const auto entry = state.get_child_optional("virtual_display_devices")) {
+        devices = device_ids(*entry);
+      }
+
+      const auto ascii_lower = [](char ch) {
+        return (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a') : ch;
+      };
+      const auto equals_ci = [&](const std::string &lhs, const std::string &rhs) {
+        return lhs.size() == rhs.size() &&
+               std::equal(lhs.begin(), lhs.end(), rhs.begin(), [&](char a, char b) {
+                 return ascii_lower(a) == ascii_lower(b);
+               });
+      };
+      for (const auto &existing : devices) {
+        if (equals_ci(existing, device_id)) {
+          return false;  // already remembered; avoid rewriting the state file
         }
       }
-    }
 
-    const auto ascii_lower = [](char ch) {
-      return (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a') : ch;
-    };
-    const auto equals_ci = [&](const std::string &lhs, const std::string &rhs) {
-      return lhs.size() == rhs.size() &&
-             std::equal(lhs.begin(), lhs.end(), rhs.begin(), [&](char a, char b) {
-               return ascii_lower(a) == ascii_lower(b);
-             });
-    };
-    for (const auto &existing : devices) {
-      if (equals_ci(existing, device_id)) {
-        return;  // already remembered; avoid rewriting the state file
+      devices.push_back(device_id);
+      constexpr size_t kMaxRememberedVirtualDisplays = 16;
+      if (devices.size() > kMaxRememberedVirtualDisplays) {
+        devices.erase(devices.begin(), devices.end() - kMaxRememberedVirtualDisplays);
       }
-    }
 
-    devices.push_back(device_id);
-    constexpr size_t kMaxRememberedVirtualDisplays = 16;
-    if (devices.size() > kMaxRememberedVirtualDisplays) {
-      devices.erase(devices.begin(), devices.end() - kMaxRememberedVirtualDisplays);
+      pt::ptree devices_pt;
+      for (const auto &id : devices) {
+        pt::ptree item;
+        item.put_value(id);
+        devices_pt.push_back({"", item});
+      }
+      state.put_child("virtual_display_devices", devices_pt);
+      return true;
+    });
+    if (updated) {
+      BOOST_LOG(info) << "statefile: remembered virtual display device " << device_id
+                      << " (" << devices.size() << " total) in Caracal state";
     }
-
-    pt::ptree devices_pt;
-    for (const auto &id : devices) {
-      pt::ptree item;
-      item.put_value(id);
-      devices_pt.push_back({"", item});
-    }
-    root_node.put_child("virtual_display_devices", devices_pt);
-
-    try {
-      write_tree(path, root);
-    } catch (const std::exception &e) {
-      BOOST_LOG(error) << "statefile: failed to write "sv << path.string() << ": "sv << e.what();
-      return;
-    }
-    BOOST_LOG(info) << "statefile: remembered virtual display device " << device_id
-                    << " (" << devices.size() << " total) in Caracal state";
   }
 
   bool save_sdr_white_undo(const sdr_white_undo_t &undo) {
     if (undo.monitor_device_path.empty()) {
       return false;
     }
-    migrate_recent_state_keys();
-    const auto &path_str = caracal_state_path();
-    if (path_str.empty()) {
-      return false;
-    }
-
-    std::lock_guard<std::mutex> guard(state_mutex());
-    const fs::path path(path_str);
-
-    pt::ptree root;
-    if (load_tree_for_update(path, root) == json_load_result_e::failed) {
-      return false;
-    }
-
-    auto &root_node = ensure_root(root);
-    root_node.put("sdr_white_undo.monitor_device_path", undo.monitor_device_path);
-    root_node.put("sdr_white_undo.previous_nits", undo.previous_nits);
-    root_node.put("sdr_white_undo.applied_nits", undo.applied_nits);
-    // write_tree throws when the file cannot be written (a full disk, a virus
-    // scanner holding it). The SDR pin calls this on a detached thread, where an
-    // escaping exception ends the whole host.
-    try {
-      write_tree(path, root);
-    } catch (const std::exception &e) {
-      BOOST_LOG(error) << "statefile: failed to write "sv << path.string() << ": "sv << e.what();
-      return false;
-    }
-    return true;
+    return update_state([&](pt::ptree &state) {
+      state.put("sdr_white_undo.monitor_device_path", undo.monitor_device_path);
+      state.put("sdr_white_undo.previous_nits", undo.previous_nits);
+      state.put("sdr_white_undo.applied_nits", undo.applied_nits);
+      return true;
+    });
   }
 
   std::optional<sdr_white_undo_t> load_sdr_white_undo() {
-    migrate_recent_state_keys();
-    const auto &path_str = caracal_state_path();
-    if (path_str.empty()) {
-      return std::nullopt;
-    }
-
-    std::lock_guard<std::mutex> guard(state_mutex());
-    const fs::path path(path_str);
-
-    pt::ptree root;
-    if (!load_tree_if_exists(path, root)) {
+    const auto undo_opt = read_state("sdr_white_undo");
+    if (!undo_opt) {
       return std::nullopt;
     }
 
     try {
-      auto root_node_opt = root.get_child_optional("root");
-      if (!root_node_opt) {
-        return std::nullopt;
-      }
-      auto undo_opt = root_node_opt->get_child_optional("sdr_white_undo");
-      if (!undo_opt) {
-        return std::nullopt;
-      }
       sdr_white_undo_t undo;
       undo.monitor_device_path = undo_opt->get<std::string>("monitor_device_path", "");
       undo.previous_nits = undo_opt->get<std::uint32_t>("previous_nits", 0);
@@ -1063,52 +624,16 @@ namespace statefile {
   }
 
   void clear_sdr_white_undo() {
-    const auto &path_str = caracal_state_path();
-    if (path_str.empty()) {
-      return;
-    }
-
-    std::lock_guard<std::mutex> guard(state_mutex());
-    const fs::path path(path_str);
-
-    pt::ptree root;
-    if (load_tree_for_update(path, root) == json_load_result_e::failed) {
-      return;
-    }
-    ensure_root(root).erase("sdr_white_undo");
-    // Startup calls this before anything else is running; an exception here ends
-    // the process before it has a log.
-    try {
-      write_tree(path, root);
-    } catch (const std::exception &e) {
-      BOOST_LOG(error) << "statefile: failed to write "sv << path.string() << ": "sv << e.what();
-    }
+    erase_state("sdr_white_undo");
   }
 
   std::optional<color_profile_undo_t> load_color_profile_undo() {
-    migrate_recent_state_keys();
-    const auto &path_str = caracal_state_path();
-    if (path_str.empty()) {
-      return std::nullopt;
-    }
-
-    std::lock_guard<std::mutex> guard(state_mutex());
-    const fs::path path(path_str);
-
-    pt::ptree root;
-    if (!load_tree_if_exists(path, root)) {
+    const auto undo_opt = read_state("color_profile_undo");
+    if (!undo_opt) {
       return std::nullopt;
     }
 
     try {
-      auto root_node_opt = root.get_child_optional("root");
-      if (!root_node_opt) {
-        return std::nullopt;
-      }
-      auto undo_opt = root_node_opt->get_child_optional("color_profile_undo");
-      if (!undo_opt) {
-        return std::nullopt;
-      }
       color_profile_undo_t undo;
       undo.monitor_device_path = undo_opt->get<std::string>("monitor_device_path", "");
       undo.slot = undo_opt->get<std::string>("slot", "");
@@ -1130,82 +655,40 @@ namespace statefile {
   }
 
   void clear_color_profile_undo() {
-    const auto &path_str = caracal_state_path();
-    if (path_str.empty()) {
-      return;
-    }
-
-    std::lock_guard<std::mutex> guard(state_mutex());
-    const fs::path path(path_str);
-
-    pt::ptree root;
-    if (load_tree_for_update(path, root) == json_load_result_e::failed) {
-      return;
-    }
-    ensure_root(root).erase("color_profile_undo");
-    try {
-      write_tree(path, root);
-    } catch (const std::exception &e) {
-      BOOST_LOG(error) << "statefile: failed to write "sv << path.string() << ": "sv << e.what();
-    }
+    erase_state("color_profile_undo");
   }
 
   bool save_recording_default_undo(const recording_default_undo_t &undo) {
     if (undo.applied.empty()) {
       return false;
     }
-    migrate_recent_state_keys();
-    const auto &path_str = caracal_state_path();
-    if (path_str.empty()) {
-      return false;
-    }
-
-    std::lock_guard<std::mutex> guard(state_mutex());
-    const fs::path path(path_str);
-
-    pt::ptree root;
-    if (load_tree_for_update(path, root) == json_load_result_e::failed) {
-      return false;
-    }
-
-    auto &root_node = ensure_root(root);
-    root_node.put("recording_default_undo.previous_console", undo.previous_console);
-    root_node.put("recording_default_undo.previous_multimedia", undo.previous_multimedia);
-    root_node.put("recording_default_undo.previous_communications", undo.previous_communications);
-    root_node.put("recording_default_undo.applied", undo.applied);
-    try {
-      write_tree(path, root);
-    } catch (const std::exception &e) {
-      BOOST_LOG(error) << "statefile: failed to write "sv << path.string() << ": "sv << e.what();
-      return false;
-    }
-    return true;
+    return update_state([&](pt::ptree &state) {
+      state.put("recording_default_undo.previous_console", undo.previous_console);
+      state.put("recording_default_undo.previous_multimedia", undo.previous_multimedia);
+      state.put("recording_default_undo.previous_communications", undo.previous_communications);
+      state.put("recording_default_undo.applied", undo.applied);
+      return true;
+    });
   }
 
   std::optional<recording_default_undo_t> load_recording_default_undo() {
-    migrate_recent_state_keys();
     const auto &path_str = caracal_state_path();
     if (path_str.empty()) {
       return std::nullopt;
     }
 
-    std::lock_guard<std::mutex> guard(state_mutex());
-    const fs::path path(path_str);
-
+    std::lock_guard<std::mutex> guard(state_mutex);
     pt::ptree root;
-    if (load_tree_for_update(path, root) == json_load_result_e::failed) {
+    if (!load_tree(fs::path(path_str), root)) {
       return std::nullopt;
     }
 
+    const auto undo_opt = root.get_child_optional("root.recording_default_undo");
+    if (!undo_opt) {
+      return recording_default_undo_t {};
+    }
+
     try {
-      auto root_node_opt = root.get_child_optional("root");
-      if (!root_node_opt) {
-        return recording_default_undo_t {};
-      }
-      auto undo_opt = root_node_opt->get_child_optional("recording_default_undo");
-      if (!undo_opt) {
-        return recording_default_undo_t {};
-      }
       recording_default_undo_t undo;
       undo.previous_console = undo_opt->get<std::string>("previous_console", "");
       undo.previous_multimedia = undo_opt->get<std::string>("previous_multimedia", "");
@@ -1219,124 +702,31 @@ namespace statefile {
   }
 
   void clear_recording_default_undo() {
-    const auto &path_str = caracal_state_path();
-    if (path_str.empty()) {
-      return;
-    }
-
-    std::lock_guard<std::mutex> guard(state_mutex());
-    const fs::path path(path_str);
-
-    pt::ptree root;
-    if (load_tree_for_update(path, root) == json_load_result_e::failed) {
-      return;
-    }
-    ensure_root(root).erase("recording_default_undo");
-    try {
-      write_tree(path, root);
-    } catch (const std::exception &e) {
-      BOOST_LOG(error) << "statefile: failed to write "sv << path.string() << ": "sv << e.what();
-    }
+    erase_state("recording_default_undo");
   }
 
   bool save_hidden_speakers(const std::string &endpoint_id) {
     if (endpoint_id.empty()) {
       return false;
     }
-    migrate_recent_state_keys();
-    const auto &path_str = caracal_state_path();
-    if (path_str.empty()) {
-      return false;
-    }
-
-    std::lock_guard<std::mutex> guard(state_mutex());
-    const fs::path path(path_str);
-
-    pt::ptree root;
-    if (load_tree_for_update(path, root) == json_load_result_e::failed) {
-      return false;
-    }
-    ensure_root(root).put("hidden_speakers", endpoint_id);
-    try {
-      write_tree(path, root);
-    } catch (const std::exception &e) {
-      BOOST_LOG(error) << "statefile: failed to write "sv << path.string() << ": "sv << e.what();
-      return false;
-    }
-    return true;
+    return update_state([&](pt::ptree &state) {
+      state.put("hidden_speakers", endpoint_id);
+      return true;
+    });
   }
 
   std::string load_hidden_speakers() {
-    migrate_recent_state_keys();
-    const auto &path_str = caracal_state_path();
-    if (path_str.empty()) {
-      return {};
-    }
-
-    std::lock_guard<std::mutex> guard(state_mutex());
-    pt::ptree root;
-    if (!load_tree_if_exists(fs::path(path_str), root)) {
-      return {};
-    }
-    return root.get<std::string>("root.hidden_speakers", "");
+    const auto endpoint_id = read_state("hidden_speakers");
+    return endpoint_id ? endpoint_id->get_value<std::string>("") : std::string {};
   }
 
   void clear_hidden_speakers() {
-    const auto &path_str = caracal_state_path();
-    if (path_str.empty()) {
-      return;
-    }
-
-    std::lock_guard<std::mutex> guard(state_mutex());
-    const fs::path path(path_str);
-
-    pt::ptree root;
-    if (load_tree_for_update(path, root) == json_load_result_e::failed) {
-      return;
-    }
-    ensure_root(root).erase("hidden_speakers");
-    try {
-      write_tree(path, root);
-    } catch (const std::exception &e) {
-      BOOST_LOG(error) << "statefile: failed to write "sv << path.string() << ": "sv << e.what();
-    }
+    erase_state("hidden_speakers");
   }
 
   std::vector<std::string> load_virtual_display_devices() {
-    migrate_recent_state_keys();
-    const auto &path_str = caracal_state_path();
-    if (path_str.empty()) {
-      return {};
-    }
-
-    std::lock_guard<std::mutex> guard(state_mutex());
-    const fs::path path(path_str);
-
-    pt::ptree root;
-    if (!load_tree_if_exists(path, root)) {
-      return {};
-    }
-
-    std::vector<std::string> devices;
-    try {
-      auto root_node_opt = root.get_child_optional("root");
-      if (!root_node_opt) {
-        return {};
-      }
-      auto devices_opt = root_node_opt->get_child_optional("virtual_display_devices");
-      if (!devices_opt) {
-        return {};
-      }
-      for (const auto &item : *devices_opt) {
-        const auto device_id = item.second.get_value<std::string>("");
-        if (!device_id.empty()) {
-          devices.push_back(device_id);
-        }
-      }
-    } catch (const std::exception &e) {
-      BOOST_LOG(warning) << "statefile: failed to parse virtual display devices: " << e.what();
-    }
-    return devices;
+    const auto entry = read_state("virtual_display_devices");
+    return entry ? device_ids(*entry) : std::vector<std::string> {};
   }
 
 }  // namespace statefile

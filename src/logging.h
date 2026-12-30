@@ -26,9 +26,6 @@ extern boost::log::sources::severity_logger<int> info;  ///< Info.
 extern boost::log::sources::severity_logger<int> warning;  ///< Warning.
 extern boost::log::sources::severity_logger<int> error;  ///< Error.
 extern boost::log::sources::severity_logger<int> fatal;  ///< Fatal.
-#ifdef SUNSHINE_TESTS
-extern boost::log::sources::severity_logger<int> tests;
-#endif
 
 #include "config.h"
 #include "stat_trackers.h"
@@ -80,12 +77,6 @@ namespace logging {
    * @details Accepts a std::filesystem::path to correctly handle wide/UTF-8 paths on Windows.
    */
   [[nodiscard]] std::unique_ptr<deinit_t> init(int min_log_level, const std::filesystem::path &log_file);
-
-  /**
-   * @brief Change the minimum log level of an already-initialized logging system.
-   * @param min_log_level The new minimum log level.
-   */
-  void reconfigure_min_log_level(int min_log_level);
 
   /**
    * @brief Setup AV logging.

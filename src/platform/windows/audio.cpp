@@ -1283,12 +1283,6 @@ namespace platf::audio {
       return sink;
     }
 
-    bool is_sink_available(const std::string &sink) override {
-      const auto match_list = match_all_fields(utf_utils::from_utf8(sink));
-      const auto matched = find_device_id(match_list);
-      return static_cast<bool>(matched);
-    }
-
     /**
      * @brief Extract virtual audio sink information possibly encoded in the sink name.
      * @param sink The sink name
@@ -2038,7 +2032,6 @@ namespace platf::steam_audio {
 
     auto steam_dir = std::filesystem::path {expanded_driver_dir()};
     auto packaged_dir = packaged_driver_dir();
-    result.driver_dir = utf_utils::to_utf8(steam_dir.wstring());
     result.packaged_dir = utf_utils::to_utf8(packaged_dir.wstring());
 
     std::error_code ec;

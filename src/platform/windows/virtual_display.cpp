@@ -225,102 +225,7 @@ namespace {
 }  // namespace
 
 namespace VDISPLAY {
-  HANDLE VIRTUAL_DISPLAY_DRIVER_HANDLE = INVALID_HANDLE_VALUE;
-
-  std::optional<std::wstring> get_advanced_color_profile(
-    const std::wstring &monitor_device_path,
-    const bool system_wide
-  ) {
-    const auto target = advanced_color_target_for_monitor(monitor_device_path);
-    const auto &api = advanced_color_api();
-    if (!target || !api.available()) {
-      return std::nullopt;
-    }
-
-    LPWSTR profile_name = nullptr;
-    const HRESULT status = api.get_default(
-      profile_scope(system_wide),
-      target->target_adapter_id,
-      target->source_id,
-      CPT_ICC,
-      static_cast<COLORPROFILESUBTYPE>(CPST_EXTENDED_DISPLAY_COLOR_MODE),
-      &profile_name
-    );
-    if (FAILED(status) || !profile_name || profile_name[0] == L'\0') {
-      if (profile_name) {
-        LocalFree(profile_name);
-      }
-      return std::nullopt;
-    }
-
-    std::wstring result {profile_name};
-    LocalFree(profile_name);
-    return result;
-  }
-
-  advanced_color_profile_result_t set_advanced_color_profile(
-    const std::wstring &monitor_device_path,
-    const std::wstring &profile_name,
-    const bool system_wide
-  ) {
-    advanced_color_profile_result_t result;
-    const auto &api = advanced_color_api();
-    result.api_available = api.available();
-    const auto target = advanced_color_target_for_monitor(monitor_device_path);
-    result.target_found = target.has_value();
-    if (!target || profile_name.empty() || !result.api_available) {
-      return result;
-    }
-
-    result.attempted = true;
-    const auto scope = profile_scope(system_wide);
-    result.association_status = api.add(
-      scope,
-      profile_name.c_str(),
-      target->target_adapter_id,
-      target->source_id,
-      TRUE,
-      TRUE
-    );
-    result.default_status = api.set_default(
-      scope,
-      profile_name.c_str(),
-      CPT_ICC,
-      static_cast<COLORPROFILESUBTYPE>(CPST_EXTENDED_DISPLAY_COLOR_MODE),
-      target->target_adapter_id,
-      target->source_id
-    );
-    result.success = SUCCEEDED(result.association_status) || SUCCEEDED(result.default_status);
-    return result;
-  }
-
-  advanced_color_profile_result_t remove_advanced_color_profile(
-    const std::wstring &monitor_device_path,
-    const std::wstring &profile_name,
-    const bool system_wide
-  ) {
-    advanced_color_profile_result_t result;
-    const auto &api = advanced_color_api();
-    result.api_available = api.available();
-    const auto target = advanced_color_target_for_monitor(monitor_device_path);
-    result.target_found = target.has_value();
-    if (!target || profile_name.empty() || !result.api_available) {
-      return result;
-    }
-
-    result.attempted = true;
-    result.association_status = api.remove(
-      profile_scope(system_wide),
-      profile_name.c_str(),
-      target->target_adapter_id,
-      target->source_id,
-      TRUE
-    );
-    result.success = SUCCEEDED(result.association_status);
-    return result;
-  }
-
-  std::optional<std::wstring> get_display_default_color_profile(
+  std::optional<std::wstring> get_display_color_profile(
     const std::wstring &monitor_device_path,
     const color_profile_slot_e slot,
     const bool system_wide
@@ -355,13 +260,13 @@ namespace VDISPLAY {
     return result;
   }
 
-  advanced_color_profile_result_t set_display_default_color_profile(
+  color_profile_result_t set_display_color_profile(
     const std::wstring &monitor_device_path,
     const std::wstring &profile_name,
     const color_profile_slot_e slot,
     const bool system_wide
   ) {
-    advanced_color_profile_result_t result;
+    color_profile_result_t result;
     const auto &api = advanced_color_api();
     result.api_available = api.available();
     const auto target = advanced_color_target_for_monitor(monitor_device_path);
@@ -399,13 +304,13 @@ namespace VDISPLAY {
     return result;
   }
 
-  advanced_color_profile_result_t remove_display_color_profile(
+  color_profile_result_t remove_display_color_profile(
     const std::wstring &monitor_device_path,
     const std::wstring &profile_name,
     const color_profile_slot_e slot,
     const bool system_wide
   ) {
-    advanced_color_profile_result_t result;
+    color_profile_result_t result;
     const auto &api = advanced_color_api();
     result.api_available = api.available();
     const auto target = advanced_color_target_for_monitor(monitor_device_path);
@@ -576,7 +481,6 @@ namespace VDISPLAY {
     const std::uint32_t nits
   ) {
     sdr_white_level_result_t result;
-    result.requested_nits = nits;
 
     const auto target = advanced_color_target_for_monitor(monitor_device_path);
     result.target_found = target.has_value();
@@ -634,110 +538,6 @@ namespace VDISPLAY {
     }
     return result;
   }
-}
-
-namespace VDISPLAY_SUNSHINE {
-  using VDISPLAY::DRIVER_STATUS;
-  using VDISPLAY::VirtualDisplayCreationResult;
-  using VDISPLAY::VirtualDisplayInfo;
-  using VDISPLAY::VirtualDisplayRecoveryParams;
-  using VDISPLAY::ensure_display_result;
-
-  void closeVDisplayDevice();
-  DRIVER_STATUS openVDisplayDevice();
-  bool ensure_driver_is_ready();
-  std::optional<std::wstring> resolveStreamedMonitorDevicePath(
-    const std::optional<std::wstring> &display_name,
-    const std::optional<std::string> &device_id,
-    bool is_virtual_display
-  );
-  bool startPingThread(std::function<void()> failCb);
-  void setWatchdogFeedingEnabled(bool enable);
-  bool setRenderAdapterByName(const std::wstring &adapterName);
-  bool setRenderAdapterWithMostDedicatedMemory();
-  void ensureVirtualDisplayRegistryDefaults();
-  std::optional<VirtualDisplayCreationResult> createVirtualDisplay(
-    const char *s_client_uid,
-    const char *s_client_name,
-    const char *s_hdr_profile,
-    uint32_t width,
-    uint32_t height,
-    uint32_t fps,
-    const GUID &guid,
-    uint32_t base_fps_millihz,
-    bool framegen_refresh_active,
-    int framegen_refresh_multiplier,
-    bool hdr_requested,
-    bool allow_pending_enumeration,
-    bool replace_existing,
-    uint32_t hdr_peak_nits
-  );
-  void applyHdrProfileToOutput(const char *s_client_name, const char *s_hdr_profile, const char *s_device_id);
-  void restorePhysicalHdrProfiles();
-  bool removeVirtualDisplay(const GUID &guid);
-  bool removeAllVirtualDisplays();
-  void schedule_virtual_display_recovery_monitor(const VirtualDisplayRecoveryParams &params);
-  void abortVirtualDisplayRecoveryMonitors();
-  bool is_virtual_display_guid_tracked(const GUID &guid);
-  std::optional<std::string> resolveVirtualDisplayDeviceId(const std::wstring &display_name);
-  std::optional<std::string> resolveVirtualDisplayDeviceIdForClient(const std::string &client_name);
-  std::optional<std::string> resolveActiveVirtualDisplayDeviceId(const std::string &preferred_output_identifier, const std::string &client_name, bool allow_any_fallback);
-  std::optional<std::string> resolveActiveVirtualDisplayDeviceIdForStableId(const std::string &stable_id, const std::string &preferred_output_identifier, const std::string &client_name, bool allow_any_fallback);
-  std::optional<std::string> resolveAnyVirtualDisplayDeviceId();
-  bool is_virtual_display_output(const std::string &output_identifier);
-  bool is_virtual_display_selection(const std::string &output_identifier);
-  uint64_t client_uuid_to_virtual_display_id(const GUID &client_guid);
-  uuid_util::uuid_t virtualDisplayUuidFromStableId(const std::string &stable_id);
-  GUID sharedVirtualDisplayGuid();
-  bool isVirtualDisplayDriverInstalled();
-  std::vector<VirtualDisplayInfo> enumerateVirtualDisplays();
-  uuid_util::uuid_t persistentVirtualDisplayUuid();
-  bool has_active_physical_display();
-  bool should_auto_enable_virtual_display();
-  ensure_display_result ensure_display();
-  void cleanup_ensure_display(const ensure_display_result &result, bool probe_succeeded, bool allow_temporary_teardown);
-}  // namespace VDISPLAY_SUNSHINE
-
-namespace VDISPLAY {
-  void closeVDisplayDevice() {
-    VDISPLAY_SUNSHINE::closeVDisplayDevice();
-  }
-
-  DRIVER_STATUS openVDisplayDevice() {
-    return VDISPLAY_SUNSHINE::openVDisplayDevice();
-  }
-
-  bool ensure_driver_is_ready() {
-    return VDISPLAY_SUNSHINE::ensure_driver_is_ready();
-  }
-
-  std::optional<std::wstring> resolveStreamedMonitorDevicePath(
-    const std::optional<std::wstring> &display_name,
-    const std::optional<std::string> &device_id,
-    const bool is_virtual_display
-  ) {
-    return VDISPLAY_SUNSHINE::resolveStreamedMonitorDevicePath(display_name, device_id, is_virtual_display);
-  }
-
-  bool startPingThread(std::function<void()> failCb) {
-    return VDISPLAY_SUNSHINE::startPingThread(std::move(failCb));
-  }
-
-  void setWatchdogFeedingEnabled(bool enable) {
-    VDISPLAY_SUNSHINE::setWatchdogFeedingEnabled(enable);
-  }
-
-  bool setRenderAdapterByName(const std::wstring &adapterName) {
-    return VDISPLAY_SUNSHINE::setRenderAdapterByName(adapterName);
-  }
-
-  bool setRenderAdapterWithMostDedicatedMemory() {
-    return VDISPLAY_SUNSHINE::setRenderAdapterWithMostDedicatedMemory();
-  }
-
-  void ensureVirtualDisplayRegistryDefaults() {
-    VDISPLAY_SUNSHINE::ensureVirtualDisplayRegistryDefaults();
-  }
 
   DRIVER_STATUS vDisplayDriverStatus = DRIVER_STATUS::UNKNOWN;
 
@@ -759,125 +559,5 @@ namespace VDISPLAY {
         onVDisplayWatchdogFailed();
       }
     }
-  }
-
-  std::optional<VirtualDisplayCreationResult> createVirtualDisplay(
-    const char *s_client_uid,
-    const char *s_client_name,
-    const char *s_hdr_profile,
-    uint32_t width,
-    uint32_t height,
-    uint32_t fps,
-    const GUID &guid,
-    uint32_t base_fps_millihz,
-    bool framegen_refresh_active,
-    int framegen_refresh_multiplier,
-    bool hdr_requested,
-    bool allow_pending_enumeration,
-    bool replace_existing,
-    uint32_t hdr_peak_nits
-  ) {
-    return VDISPLAY_SUNSHINE::createVirtualDisplay(s_client_uid, s_client_name, s_hdr_profile, width, height, fps, guid, base_fps_millihz, framegen_refresh_active, framegen_refresh_multiplier, hdr_requested, allow_pending_enumeration, replace_existing, hdr_peak_nits);
-  }
-
-  void applyHdrProfileToOutput(const char *s_client_name, const char *s_hdr_profile, const char *s_device_id) {
-    VDISPLAY_SUNSHINE::applyHdrProfileToOutput(s_client_name, s_hdr_profile, s_device_id);
-  }
-
-  void restorePhysicalHdrProfiles() {
-    VDISPLAY_SUNSHINE::restorePhysicalHdrProfiles();
-  }
-
-  bool removeVirtualDisplay(const GUID &guid) {
-    return VDISPLAY_SUNSHINE::removeVirtualDisplay(guid);
-  }
-
-  bool removeAllVirtualDisplays() {
-    return VDISPLAY_SUNSHINE::removeAllVirtualDisplays();
-  }
-
-  void schedule_virtual_display_recovery_monitor(const VirtualDisplayRecoveryParams &params) {
-    VDISPLAY_SUNSHINE::schedule_virtual_display_recovery_monitor(params);
-  }
-
-  void abortVirtualDisplayRecoveryMonitors() {
-    VDISPLAY_SUNSHINE::abortVirtualDisplayRecoveryMonitors();
-  }
-
-  bool is_virtual_display_guid_tracked(const GUID &guid) {
-    return VDISPLAY_SUNSHINE::is_virtual_display_guid_tracked(guid);
-  }
-
-  std::optional<std::string> resolveVirtualDisplayDeviceId(const std::wstring &display_name) {
-    return VDISPLAY_SUNSHINE::resolveVirtualDisplayDeviceId(display_name);
-  }
-
-  std::optional<std::string> resolveVirtualDisplayDeviceIdForClient(const std::string &client_name) {
-    return VDISPLAY_SUNSHINE::resolveVirtualDisplayDeviceIdForClient(client_name);
-  }
-
-  std::optional<std::string> resolveActiveVirtualDisplayDeviceId(const std::string &preferred_output_identifier, const std::string &client_name, bool allow_any_fallback) {
-    return VDISPLAY_SUNSHINE::resolveActiveVirtualDisplayDeviceId(preferred_output_identifier, client_name, allow_any_fallback);
-  }
-
-  std::optional<std::string> resolveActiveVirtualDisplayDeviceIdForStableId(
-    const std::string &stable_id,
-    const std::string &preferred_output_identifier,
-    const std::string &client_name,
-    bool allow_any_fallback
-  ) {
-    return VDISPLAY_SUNSHINE::resolveActiveVirtualDisplayDeviceIdForStableId(stable_id, preferred_output_identifier, client_name, allow_any_fallback);
-  }
-
-  std::optional<std::string> resolveAnyVirtualDisplayDeviceId() {
-    return VDISPLAY_SUNSHINE::resolveAnyVirtualDisplayDeviceId();
-  }
-
-  bool is_virtual_display_output(const std::string &output_identifier) {
-    return VDISPLAY_SUNSHINE::is_virtual_display_output(output_identifier);
-  }
-
-  bool is_virtual_display_selection(const std::string &output_identifier) {
-    return VDISPLAY_SUNSHINE::is_virtual_display_selection(output_identifier);
-  }
-
-  uint64_t client_uuid_to_virtual_display_id(const GUID &client_guid) {
-    return VDISPLAY_SUNSHINE::client_uuid_to_virtual_display_id(client_guid);
-  }
-
-  uuid_util::uuid_t virtualDisplayUuidFromStableId(const std::string &stable_id) {
-    return VDISPLAY_SUNSHINE::virtualDisplayUuidFromStableId(stable_id);
-  }
-
-  GUID sharedVirtualDisplayGuid() {
-    return VDISPLAY_SUNSHINE::sharedVirtualDisplayGuid();
-  }
-
-  bool isVirtualDisplayDriverInstalled() {
-    return VDISPLAY_SUNSHINE::isVirtualDisplayDriverInstalled();
-  }
-
-  std::vector<VirtualDisplayInfo> enumerateVirtualDisplays() {
-    return VDISPLAY_SUNSHINE::enumerateVirtualDisplays();
-  }
-
-  uuid_util::uuid_t persistentVirtualDisplayUuid() {
-    return VDISPLAY_SUNSHINE::persistentVirtualDisplayUuid();
-  }
-
-  bool has_active_physical_display() {
-    return VDISPLAY_SUNSHINE::has_active_physical_display();
-  }
-
-  bool should_auto_enable_virtual_display() {
-    return VDISPLAY_SUNSHINE::should_auto_enable_virtual_display();
-  }
-
-  ensure_display_result ensure_display() {
-    return VDISPLAY_SUNSHINE::ensure_display();
-  }
-
-  void cleanup_ensure_display(const ensure_display_result &result, bool probe_succeeded, bool allow_temporary_teardown) {
-    VDISPLAY_SUNSHINE::cleanup_ensure_display(result, probe_succeeded, allow_temporary_teardown);
   }
 }  // namespace VDISPLAY

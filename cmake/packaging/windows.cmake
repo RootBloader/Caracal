@@ -12,7 +12,6 @@ foreach(library IN ITEMS
         moonlight-common-c
         nvapi
         Simple-Web-Server
-        tray
         ViGEmClient)
     file(GLOB library_license
             "${CMAKE_SOURCE_DIR}/third-party/licenses/${library}.txt"
@@ -42,11 +41,6 @@ install(DIRECTORY "${CARACAL_APP_PUBLISH_DIR}/"
 
 # Hardening: include zlib1.dll (loaded via LoadLibrary() in openssl's libcrypto.a)
 install(FILES "${ZLIB}" DESTINATION "." COMPONENT application)
-
-# ARM64: include minhook-detours DLL (shared library for ARM64)
-if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64" AND DEFINED _MINHOOK_DLL)
-    install(FILES "${_MINHOOK_DLL}" DESTINATION "." COMPONENT application)
-endif()
 
 # ViGEmBus installer
 set(SUNSHINE_THIRD_PARTY_DIR "third-party")

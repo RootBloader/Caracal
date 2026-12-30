@@ -2,54 +2,38 @@
 
 #include <boost/property_tree/ptree_fwd.hpp>
 #include <cstdint>
-#include <mutex>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace statefile {
 
-  const std::string &sunshine_state_path();
-
   const std::string &caracal_state_path();
 
-  std::mutex &state_mutex();
+  /**
+   * @brief Load a JSON state file.
+   *
+   * A missing or blank file yields an empty tree. So does a malformed one, which
+   * is renamed aside: its content can't be recovered, and leaving it in place
+   * would block every later write.
+   *
+   * @return False when the file exists but can't be inspected or read, so the
+   *         caller doesn't overwrite state it could not see.
+   */
+  [[nodiscard]] bool load_tree(const std::filesystem::path &path, boost::property_tree::ptree &out);
 
   /**
-   * @brief Write a property-tree JSON file through a temporary file and atomic replace.
+   * @brief Write a JSON state file through a temporary file and an atomic replace.
    *
-   * Callers that are updating shared Sunshine/Vibeshine state should still hold state_mutex()
-   * around their read/modify/write transaction; this helper only prevents partial or
-   * interleaved on-disk writes from leaving malformed JSON behind.
+   * The JSON is parsed before it is written and read back afterwards. A failure
+   * (a full disk, a virus scanner holding the file) is logged, never thrown:
+   * callers run on detached threads and at startup before there is a log, where
+   * an escaping exception ends the host.
+   *
+   * @return True when the file was written.
    */
-  void write_json_atomic(const std::string &path, const boost::property_tree::ptree &tree);
-
-  /**
-   * @brief Load an existing JSON file before a read/modify/write update.
-   *
-   * Returns true (with @p tree populated, or empty when there is nothing usable to
-   * preserve) when it is safe for the caller to proceed and rewrite the file:
-   *   - Missing or blank files yield an empty tree.
-   *   - A readable-but-malformed file is quarantined (renamed aside) and yields an
-   *     empty tree, so a single corrupt file can no longer permanently wedge a
-   *     writer (the bad content was already unrecoverable).
-   *
-   * Returns false only when the file cannot be inspected or opened (I/O, permission,
-   * or a non-regular path) so the caller does not overwrite state it could not read.
-   */
-  bool load_json_for_update(const std::string &path, boost::property_tree::ptree &tree);
-
-  /**
-   * @brief Best-effort repair for Windows config ACL inheritance.
-   *
-   * A previous session history build could protect the shared config directory
-   * while tightening the history database. This restores inheritance on the
-   * shared config directory and known mutable config/state files without
-   * touching intentionally private subdirectories such as credentials.
-   */
-  void repair_config_permissions();
-
-  void migrate_recent_state_keys();
+  bool save_tree(const std::filesystem::path &path, const boost::property_tree::ptree &tree);
 
   /**
    * @brief Apply a restrictive, non-inherited ACL to a directory holding private key
@@ -58,24 +42,9 @@ namespace statefile {
    * This is the runtime backstop for the credentials directory: it ensures the host
    * TLS private key is never left world-readable even if the installer's ACL-hardening
    * step is skipped or fails. Returns whether the restrictive ACL was applied and
-   * verified; always succeeds without changing permissions on non-Windows.
+   * verified.
    */
   [[nodiscard]] bool secure_private_directory(const std::string &path);
-
-  /**
-   * @brief Persist the snapshot exclusion device list to caracal_state.json.
-   * @param devices List of device IDs to exclude from display snapshots.
-   *
-   * This is called when config is saved/applied so that the display helper
-   * can read the exclusion list directly without depending on IPC from Sunshine.
-   */
-  void save_snapshot_exclude_devices(const std::vector<std::string> &devices);
-
-  /**
-   * @brief Load the snapshot exclusion device list from caracal_state.json.
-   * @return The list of device IDs to exclude, or an empty vector if not found.
-   */
-  std::vector<std::string> load_snapshot_exclude_devices();
 
   /**
    * @brief Remember a Sunshine-managed virtual display device id in caracal_state.json.

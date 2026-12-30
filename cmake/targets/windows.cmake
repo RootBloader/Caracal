@@ -37,7 +37,7 @@ if (TARGET sunshine_display_helper)
 endif()
 
 # Caracal: unit tests. The ordinary build leaves them out; test.sh builds the
-# caracal_tests target and runs them. Upstream's BUILD_TESTS suite stays off.
+# caracal_tests target and runs them.
 # Each follows the tools/ pattern: compile the handful of sources under test plus
 # logging, link the libraries the main build already resolved.
 #
@@ -53,112 +53,71 @@ FetchContent_MakeAvailable(googletest)
 # Only test.sh builds these. FetchContent_Declare takes EXCLUDE_FROM_ALL from
 # CMake 3.28, so set it on the targets.
 set_target_properties(gtest gtest_main gmock gmock_main PROPERTIES EXCLUDE_FROM_ALL TRUE)
-set(CARACAL_GTEST_SOURCE_DIR "${googletest_SOURCE_DIR}")
 
-add_executable(caracal_test_jumpstart EXCLUDE_FROM_ALL
-        "${CMAKE_SOURCE_DIR}/tests/unit/test_jumpstart.cpp"
-        "${CMAKE_SOURCE_DIR}/src/jumpstart.cpp"
-        "${CMAKE_SOURCE_DIR}/src/crypto.cpp"
-        "${CMAKE_SOURCE_DIR}/src/logging.cpp")
-set_target_properties(caracal_test_jumpstart PROPERTIES CXX_STANDARD 23)
-target_include_directories(caracal_test_jumpstart PRIVATE
-        "${CMAKE_SOURCE_DIR}"
-        "${CARACAL_GTEST_SOURCE_DIR}/googletest/include")
-target_link_libraries(caracal_test_jumpstart
-        gtest
-        gtest_main
-        ${Boost_LIBRARIES}
-        ${CMAKE_THREAD_LIBS_INIT}
-        ${FFMPEG_LIBRARIES}  # this is included only for logging
-        libdisplaydevice::display_device  # this is included only for logging
-        ${OPENSSL_LIBRARIES}
-        user32
-        ${PLATFORM_LIBRARIES})
-target_compile_options(caracal_test_jumpstart PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+# caracal_test(<name> SOURCES <files, relative to the root> [LIBRARIES <libraries>])
+# Linking src/logging.cpp brings in the libraries its FFmpeg, display-device and
+# Boost hooks need.
+add_custom_target(caracal_tests)
+function(caracal_test name)
+    cmake_parse_arguments(PARSE_ARGV 1 TEST "" "" "SOURCES;LIBRARIES")
+    if("src/logging.cpp" IN_LIST TEST_SOURCES)
+        list(APPEND TEST_LIBRARIES ${Boost_LIBRARIES} ${FFMPEG_LIBRARIES}
+                libdisplaydevice::display_device ${OPENSSL_LIBRARIES} user32)
+    endif()
+    list(TRANSFORM TEST_SOURCES PREPEND "${CMAKE_SOURCE_DIR}/" REGEX "^(src|tests)/")
+    set(target caracal_test_${name})
+    add_executable(${target} EXCLUDE_FROM_ALL ${TEST_SOURCES})
+    set_target_properties(${target} PROPERTIES CXX_STANDARD 23)
+    target_include_directories(${target} PRIVATE "${CMAKE_SOURCE_DIR}")
+    target_link_libraries(${target} gtest gtest_main ${TEST_LIBRARIES} ${CMAKE_THREAD_LIBS_INIT} ${PLATFORM_LIBRARIES})
+    target_compile_options(${target} PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+    add_dependencies(caracal_tests ${target})
+endfunction()
+
+caracal_test(jumpstart
+        SOURCES
+        tests/unit/test_jumpstart.cpp
+        src/jumpstart.cpp
+        src/crypto.cpp
+        src/logging.cpp)
 
 # The rule that decides which pairing rows the old self-pairing app left behind.
 # It deletes entries from the pairing database, so it is tested rather than
 # trusted: too loose and a real Moonlight device stops connecting, too tight and
 # a certificate that can start a stream stays trusted forever.
-add_executable(caracal_test_legacy_pairing EXCLUDE_FROM_ALL
-        "${CMAKE_SOURCE_DIR}/tests/unit/test_legacy_pairing.cpp"
-        "${CMAKE_SOURCE_DIR}/src/legacy_pairing.cpp"
-        "${CMAKE_SOURCE_DIR}/src/crypto.cpp"
-        "${CMAKE_SOURCE_DIR}/src/logging.cpp")
-set_target_properties(caracal_test_legacy_pairing PROPERTIES CXX_STANDARD 23)
-target_include_directories(caracal_test_legacy_pairing PRIVATE
-        "${CMAKE_SOURCE_DIR}"
-        "${CARACAL_GTEST_SOURCE_DIR}/googletest/include")
-target_link_libraries(caracal_test_legacy_pairing
-        gtest
-        gtest_main
-        ${Boost_LIBRARIES}
-        ${CMAKE_THREAD_LIBS_INIT}
-        ${FFMPEG_LIBRARIES}  # this is included only for logging
-        libdisplaydevice::display_device  # this is included only for logging
-        ${OPENSSL_LIBRARIES}
-        user32
-        ${PLATFORM_LIBRARIES})
-target_compile_options(caracal_test_legacy_pairing PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+caracal_test(legacy_pairing
+        SOURCES
+        tests/unit/test_legacy_pairing.cpp
+        src/legacy_pairing.cpp
+        src/crypto.cpp
+        src/logging.cpp)
 
 # The service's working-directory calculation, which has no other way to fail
 # loudly: get it wrong and the service starts, spawns nothing, and logs nothing.
-add_executable(caracal_test_service_main EXCLUDE_FROM_ALL
-        "${CMAKE_SOURCE_DIR}/tests/unit/test_service_main.cpp"
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/service_main.cpp")
-set_target_properties(caracal_test_service_main PROPERTIES CXX_STANDARD 23)
-target_include_directories(caracal_test_service_main PRIVATE
-        "${CMAKE_SOURCE_DIR}"
-        "${CARACAL_GTEST_SOURCE_DIR}/googletest/include")
-target_link_libraries(caracal_test_service_main
-        gtest
-        gtest_main
-        ${CMAKE_THREAD_LIBS_INIT}
-        wtsapi32
-        ${PLATFORM_LIBRARIES})
-target_compile_options(caracal_test_service_main PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+caracal_test(service_main
+        SOURCES
+        tests/unit/test_service_main.cpp
+        src/platform/windows/service_main.cpp
+        LIBRARIES wtsapi32)
 
 # Every Caracal process declares the same Windows application identity before
 # the service, host and UI argument modes split. Test the value through the OS
 # API rather than only pinning the string in source.
-add_executable(caracal_test_application_identity EXCLUDE_FROM_ALL
-        "${CMAKE_SOURCE_DIR}/tests/unit/test_application_identity.cpp"
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/application_identity.cpp")
-set_target_properties(caracal_test_application_identity PROPERTIES CXX_STANDARD 23)
-target_include_directories(caracal_test_application_identity PRIVATE
-        "${CMAKE_SOURCE_DIR}"
-        "${CARACAL_GTEST_SOURCE_DIR}/googletest/include")
-target_link_libraries(caracal_test_application_identity
-        gtest
-        gtest_main
-        ${CMAKE_THREAD_LIBS_INIT}
-        ${PLATFORM_LIBRARIES})
-target_compile_options(caracal_test_application_identity PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+caracal_test(application_identity
+        SOURCES
+        tests/unit/test_application_identity.cpp
+        src/platform/windows/application_identity.cpp)
 
 # Universal Clipboard's rules, with the Win32 half replaced by the two handlers
 # the broker takes. Who may use the clipboard, which item wins a race, what an
 # echo looks like, and what a stream ending does to a waiting long poll are all
 # decidable without a clipboard, a window, or a stream, so test.sh checks them.
-add_executable(caracal_test_clipboard EXCLUDE_FROM_ALL
-        "${CMAKE_SOURCE_DIR}/tests/unit/test_clipboard.cpp"
-        "${CMAKE_SOURCE_DIR}/src/clipboard.cpp"
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/clipboard_formats.cpp"
-        "${CMAKE_SOURCE_DIR}/src/logging.cpp")
-set_target_properties(caracal_test_clipboard PROPERTIES CXX_STANDARD 23)
-target_include_directories(caracal_test_clipboard PRIVATE
-        "${CMAKE_SOURCE_DIR}"
-        "${CARACAL_GTEST_SOURCE_DIR}/googletest/include")
-target_link_libraries(caracal_test_clipboard
-        gtest
-        gtest_main
-        ${Boost_LIBRARIES}
-        ${CMAKE_THREAD_LIBS_INIT}
-        ${FFMPEG_LIBRARIES}  # this is included only for logging
-        libdisplaydevice::display_device  # this is included only for logging
-        ${OPENSSL_LIBRARIES}
-        user32
-        ${PLATFORM_LIBRARIES})
-target_compile_options(caracal_test_clipboard PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+caracal_test(clipboard
+        SOURCES
+        tests/unit/test_clipboard.cpp
+        src/clipboard.cpp
+        src/platform/windows/clipboard_formats.cpp
+        src/logging.cpp)
 
 # Caracal Crate's rules, with the disk and the network left out. Filename
 # sanitising, range bounds, hash verification, the rate ceiling, and who may
@@ -167,129 +126,60 @@ target_compile_options(caracal_test_clipboard PRIVATE ${SUNSHINE_COMPILE_OPTIONS
 # Linked with the host's own resources, manifest included, because the manifest
 # declares longPathAware and that changes what a path longer than MAX_PATH does.
 # Without it this binary would be testing a process the host is not.
-add_executable(caracal_test_crate EXCLUDE_FROM_ALL
-        "${CMAKE_SOURCE_DIR}/tests/unit/test_crate.cpp"
-        "${CMAKE_SOURCE_DIR}/src/crate.cpp"
-        "${CMAKE_SOURCE_DIR}/src/logging.cpp"
+caracal_test(crate
+        SOURCES
+        tests/unit/test_crate.cpp
+        src/crate.cpp
+        src/logging.cpp
         $<TARGET_OBJECTS:sunshine_rc_object>)
-set_target_properties(caracal_test_crate PROPERTIES CXX_STANDARD 23)
-target_include_directories(caracal_test_crate PRIVATE
-        "${CMAKE_SOURCE_DIR}"
-        "${CARACAL_GTEST_SOURCE_DIR}/googletest/include")
-target_link_libraries(caracal_test_crate
-        gtest
-        gtest_main
-        ${Boost_LIBRARIES}
-        ${CMAKE_THREAD_LIBS_INIT}
-        ${FFMPEG_LIBRARIES}  # this is included only for logging
-        libdisplaydevice::display_device  # this is included only for logging
-        ${OPENSSL_LIBRARIES}
-        user32
-        ${PLATFORM_LIBRARIES})
-target_compile_options(caracal_test_crate PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
 
 # The IPC pipes' overlapped reads and writes, against a real named pipe in this
 # process. A read that finishes as its wait times out must keep its bytes, and
 # only a pipe under load shows whether it does.
-add_executable(caracal_test_pipes EXCLUDE_FROM_ALL
-        "${CMAKE_SOURCE_DIR}/tests/unit/test_pipes.cpp"
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/ipc/pipes.cpp"
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/ipc/misc_utils.cpp"
-        "${CMAKE_SOURCE_DIR}/src/logging.cpp")
-set_target_properties(caracal_test_pipes PROPERTIES CXX_STANDARD 23)
-target_include_directories(caracal_test_pipes PRIVATE
-        "${CMAKE_SOURCE_DIR}"
-        "${CARACAL_GTEST_SOURCE_DIR}/googletest/include")
-target_link_libraries(caracal_test_pipes
-        gtest
-        gtest_main
-        ${Boost_LIBRARIES}
-        ${CMAKE_THREAD_LIBS_INIT}
-        ${FFMPEG_LIBRARIES}  # this is included only for logging
-        libdisplaydevice::display_device  # this is included only for logging
-        user32
-        wtsapi32
-        advapi32
-        ole32
-        ${PLATFORM_LIBRARIES})
-target_compile_options(caracal_test_pipes PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+caracal_test(pipes
+        SOURCES
+        tests/unit/test_pipes.cpp
+        src/platform/windows/ipc/pipes.cpp
+        src/platform/windows/ipc/misc_utils.cpp
+        src/logging.cpp
+        LIBRARIES wtsapi32 advapi32 ole32)
 
 # Audio rules that can be decided without a device or a stream. The WASAPI code
 # around them can't run here, so whatever it has to get right is kept apart from it.
-add_executable(caracal_test_audio EXCLUDE_FROM_ALL
-        "${CMAKE_SOURCE_DIR}/tests/unit/test_audio_mapping.cpp"
-        "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_audio_timing.cpp"
-        "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_capture_target.cpp"
-        "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_default_roles.cpp"
-        "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_mic_decoder.cpp"
-        "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_mic_reopen.cpp"
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/mic_decoder.cpp")
-set_target_properties(caracal_test_audio PROPERTIES CXX_STANDARD 23)
-target_include_directories(caracal_test_audio PRIVATE
-        "${CMAKE_SOURCE_DIR}"
-        "${CARACAL_GTEST_SOURCE_DIR}/googletest/include")
-target_link_libraries(caracal_test_audio
-        gtest
-        gtest_main
-        ${CMAKE_THREAD_LIBS_INIT}
-        ${Opus_LIBRARY}
-        ${PLATFORM_LIBRARIES})
-target_compile_options(caracal_test_audio PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+caracal_test(audio
+        SOURCES
+        tests/unit/test_audio_mapping.cpp
+        tests/unit/platform/windows/test_audio_timing.cpp
+        tests/unit/platform/windows/test_capture_target.cpp
+        tests/unit/platform/windows/test_default_roles.cpp
+        tests/unit/platform/windows/test_mic_decoder.cpp
+        tests/unit/platform/windows/test_mic_reopen.cpp
+        src/platform/windows/mic_decoder.cpp
+        LIBRARIES ${Opus_LIBRARY})
 
 # What the host does to a streamed display's color settings, with Windows' profile
 # lists replaced by a map.
-add_executable(caracal_test_display_color EXCLUDE_FROM_ALL
-        "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_color_profile_recovery.cpp"
-        "${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_virtual_display_peak.cpp")
-set_target_properties(caracal_test_display_color PROPERTIES CXX_STANDARD 23)
-target_include_directories(caracal_test_display_color PRIVATE
-        "${CMAKE_SOURCE_DIR}"
-        "${CARACAL_GTEST_SOURCE_DIR}/googletest/include")
-target_link_libraries(caracal_test_display_color
-        gtest
-        gtest_main
-        ${CMAKE_THREAD_LIBS_INIT}
-        libvirtualdisplay::driver
-        ${PLATFORM_LIBRARIES})
-target_compile_options(caracal_test_display_color PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+caracal_test(display_color
+        SOURCES
+        tests/unit/platform/windows/test_color_profile_recovery.cpp
+        tests/unit/platform/windows/test_virtual_display_peak.cpp
+        LIBRARIES libvirtualdisplay::driver)
 
 # config::parse() against a sunshine.conf that still names encoder keys this
 # build no longer has. Configs from Sunshine and older Caracal builds carry
 # them, and the host has to warn about each one and start anyway.
-add_executable(caracal_test_config EXCLUDE_FROM_ALL
-        "${CMAKE_SOURCE_DIR}/tests/unit/test_config.cpp"
-        "${CMAKE_SOURCE_DIR}/src/config.cpp"
-        "${CMAKE_SOURCE_DIR}/src/file_handler.cpp"
-        "${CMAKE_SOURCE_DIR}/src/logging.cpp")
-set_target_properties(caracal_test_config PROPERTIES CXX_STANDARD 23)
-target_compile_definitions(caracal_test_config PRIVATE ${SUNSHINE_DEFINITIONS})
-target_include_directories(caracal_test_config PRIVATE
-        "${CMAKE_SOURCE_DIR}"
-        "${CARACAL_GTEST_SOURCE_DIR}/googletest/include")
-target_link_libraries(caracal_test_config
-        gtest
-        gtest_main
-        nlohmann_json::nlohmann_json
-        ${Boost_LIBRARIES}
-        ${CMAKE_THREAD_LIBS_INIT}
-        ${FFMPEG_LIBRARIES}  # this is included only for logging
-        libdisplaydevice::display_device  # this is included only for logging
-        ${OPENSSL_LIBRARIES}
-        user32
-        ${PLATFORM_LIBRARIES})
-target_compile_options(caracal_test_config PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
-
-add_custom_target(caracal_tests DEPENDS
-        caracal_test_jumpstart
-        caracal_test_legacy_pairing
-        caracal_test_service_main
-        caracal_test_application_identity
-        caracal_test_audio
-        caracal_test_clipboard
-        caracal_test_config
-        caracal_test_crate
-        caracal_test_display_color
-        caracal_test_pipes)
+caracal_test(config
+        SOURCES
+        tests/unit/test_config.cpp
+        tests/unit/test_config_parity.cpp
+        tests/unit/test_state_storage.cpp
+        src/config.cpp
+        src/file_handler.cpp
+        src/logging.cpp
+        src/state_storage.cpp
+        LIBRARIES nlohmann_json::nlohmann_json)
+target_compile_definitions(caracal_test_config PRIVATE ${SUNSHINE_DEFINITIONS}
+        SUNSHINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
 # Caracal: the native app is part of the product, so it builds with the
 # ordinary build and ships in the ordinary package, in app\ beside the host
@@ -316,9 +206,7 @@ endif()
 file(GLOB_RECURSE CARACAL_APP_SOURCES CONFIGURE_DEPENDS
         "${CARACAL_APP_SOURCE_DIR}/*.cs"
         "${CARACAL_APP_SOURCE_DIR}/*.xaml"
-        "${CARACAL_APP_SOURCE_DIR}/*.csproj"
-        "${CARACAL_APP_SOURCE_DIR}/*.manifest"
-        "${CARACAL_APP_SOURCE_DIR}/*.ico")
+        "${CARACAL_APP_SOURCE_DIR}/*.csproj")
 
 # bin/ and obj/ hold dotnet's own output, generated .cs files included. Globbing
 # those in would make the publish depend on files the publish itself writes, so

@@ -130,15 +130,6 @@ namespace platf::dxgi {
     virtual PipeResult receive(std::span<uint8_t> dst, size_t &bytesRead, int timeout_ms) = 0;
 
     /**
-     * @brief Flushes the message queue and retrieves the latest message from the pipe.
-     * @param dst Span buffer to store the latest received data.
-     * @param bytesRead Reference to store the number of bytes actually read.
-     * @param timeout_ms Timeout in milliseconds for the receive operation.
-     * @return `PipeResult` indicating the result of the receive operation.
-     */
-    virtual PipeResult receive_latest(std::span<uint8_t> dst, size_t &bytesRead, int timeout_ms) = 0;
-
-    /**
      * @brief Waits for a client to connect to the pipe.
      * @param milliseconds Timeout in milliseconds to wait for connection.
      */
@@ -164,7 +155,6 @@ namespace platf::dxgi {
 
     bool send(std::span<const uint8_t> bytes, int timeout_ms) override;
     PipeResult receive(std::span<uint8_t> dst, size_t &bytesRead, int timeout_ms) override;
-    PipeResult receive_latest(std::span<uint8_t> dst, size_t &bytesRead, int timeout_ms) override;
     void wait_for_client_connection(int milliseconds) override;
     void disconnect() override;
     bool is_connected() override;
@@ -317,29 +307,6 @@ namespace platf::dxgi {
      * @return `true` if connected, `false` otherwise.
      */
     bool is_connected() override;
-
-    /**
-     * @brief Flushes the message queue and retrieves the latest message from the pipe.
-     * @param dst Span buffer to store the latest received data.
-     * @param bytesRead Reference to store the number of bytes actually read.
-     * @param timeout_ms Timeout in milliseconds for the receive operation.
-     * @return `PipeResult` indicating the result of the receive operation.
-     */
-    PipeResult receive_latest(std::span<uint8_t> dst, size_t &bytesRead, int timeout_ms) override;
-
-    /**
-     * @brief Flushes the pipe's buffers.
-     */
-    void flush_buffers();
-    // Synchronous write helper (blocking) for small control messages.
-    // Returns true on success.
-    bool write_blocking(std::span<const uint8_t> bytes);
-
-    // Retrieve the client process ID for a connected server pipe.
-    bool get_client_process_id(DWORD &pid);
-
-    // Retrieve the client's user SID as a string (S-1-5-...)
-    bool get_client_user_sid_string(std::wstring &sid_str);
 
   private:
     /**
@@ -524,7 +491,7 @@ namespace platf::dxgi {
      */
     winrt::file_handle create_client_pipe(const std::wstring &fullPipeName) const;
 
-    SecurityDescriptorBuilder _secdesc_builder;  // optional custom SD builder (Playnite can override)
+    SecurityDescriptorBuilder _secdesc_builder;  // optional custom SD builder
   };
 
   class AnonymousPipeFactory: public IAsyncPipeFactory {
@@ -560,15 +527,9 @@ namespace platf::dxgi {
      */
     std::unique_ptr<INamedPipe> create_client(const std::string &pipe_name) override;
 
-    // Forward a custom SD builder into the underlying NamedPipeFactory
-    void set_security_descriptor_builder(NamedPipeFactory::SecurityDescriptorBuilder builder);
-
   private:
-    std::unique_ptr<INamedPipe> handshake_server(std::unique_ptr<INamedPipe> pipe);
     std::unique_ptr<INamedPipe> handshake_client(std::unique_ptr<INamedPipe> pipe);
 
-    bool send_handshake_message(std::unique_ptr<INamedPipe> &pipe, const std::string &pipe_name) const;
-    HandshakeAckResult wait_for_handshake_ack(std::unique_ptr<INamedPipe> &pipe, std::vector<uint8_t> &buffered) const;
     HandshakeMessageResult receive_handshake_message(std::unique_ptr<INamedPipe> &pipe, AnonConnectMsg &msg, std::vector<uint8_t> &prefetched) const;
     bool send_handshake_ack(std::unique_ptr<INamedPipe> &pipe) const;
     std::unique_ptr<INamedPipe> connect_to_data_pipe(const std::string &pipeNameStr);
@@ -586,7 +547,6 @@ namespace platf::dxgi {
 
     bool send(std::span<const uint8_t> bytes, int timeout_ms) override;
     PipeResult receive(std::span<uint8_t> dst, size_t &bytesRead, int timeout_ms) override;
-    PipeResult receive_latest(std::span<uint8_t> dst, size_t &bytesRead, int timeout_ms) override;
     void wait_for_client_connection(int milliseconds) override;
     void disconnect() override;
     bool is_connected() override;

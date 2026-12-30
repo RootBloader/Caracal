@@ -88,40 +88,11 @@ namespace platf {
   bool is_lock_screen_active();
 
   /**
-   * @brief Basic identity of a hardware display adapter.
-   */
-  struct gpu_info_t {
-    std::string description;  ///< Adapter description string reported by DXGI.
-    std::uint32_t vendor_id = 0;  ///< PCI vendor ID.
-    std::uint32_t device_id = 0;  ///< PCI device ID.
-    std::uint64_t dedicated_video_memory = 0;  ///< Dedicated video memory in bytes.
-  };
-
-  /**
-   * @brief Enumerate hardware display adapters, skipping software devices.
-   *
-   * @return Adapter identities reported by DXGI.
-   */
-  std::vector<gpu_info_t> enumerate_gpus();
-
-  /**
-   * @brief Check whether an NVIDIA display adapter is present.
-   *
-   * @return `true` when an NVIDIA adapter is found, `false` otherwise.
-   */
-  bool has_nvidia_gpu();
-
-  /**
    * @brief Windows version details read from the registry and ntdll.
    */
   struct windows_version_info_t {
-    std::string display_version;  ///< Marketing version string, e.g. 23H2.
-    std::string release_id;  ///< Legacy release ID string.
-    std::string product_name;  ///< Product name from the registry.
     std::string current_build;  ///< Build number as a string.
     std::optional<std::uint32_t> build_number;  ///< Parsed build number.
-    std::optional<std::uint32_t> major_version;  ///< OS major version.
-    std::optional<std::uint32_t> minor_version;  ///< OS minor version.
   };
 
   /**

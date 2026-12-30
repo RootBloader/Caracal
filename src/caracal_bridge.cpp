@@ -300,7 +300,7 @@ namespace caracal_bridge {
       }
       try {
         BOOST_LOG(info) << "Caracal UI reported ready"sv;
-        // Stops the watchdog handing this host's tray to the C++ fallback.
+        // Stops the watchdog reporting a failed start.
         caracal_ui::notify_ui_ready();
         // A shortcut click can land before the UI has a sink. The request is
         // latched rather than dropped, and drained here.

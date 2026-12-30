@@ -6,7 +6,6 @@
 #include "src/platform/windows/virtual_display.h"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstring>
 #include <display_device/windows/win_api_layer.h>
@@ -73,90 +72,27 @@ namespace platf::virtual_display_cleanup {
       }
       return false;
     }
-
-    bool guid_bytes_are_empty(const std::array<std::uint8_t, 16> &guid_bytes) {
-      return std::all_of(guid_bytes.begin(), guid_bytes.end(), [](std::uint8_t byte) {
-        return byte == 0;
-      });
-    }
-
-    bool remove_specific_virtual_display(const std::optional<std::array<std::uint8_t, 16>> &guid_bytes) {
-      if (!guid_bytes || guid_bytes_are_empty(*guid_bytes)) {
-        return true;
-      }
-
-      GUID guid {};
-      static_assert(sizeof(guid) == 16);
-      std::memcpy(&guid, guid_bytes->data(), sizeof(guid));
-      return VDISPLAY::removeVirtualDisplay(guid);
-    }
   }  // namespace
 
-  cleanup_result_t run(
-    const std::string_view reason,
-    const bool enforce_db_restore,
-    const revert_order_t revert_order,
-    const bool prefer_golden_if_current_missing,
-    const std::optional<std::array<std::uint8_t, 16>> virtual_display_guid_bytes
-  ) {
-    cleanup_result_t result;
-
-    const std::string reason_text = reason.empty() ? "unspecified" : std::string(reason);
-    BOOST_LOG(info) << "Virtual display cleanup: begin (reason=" << reason_text
-                    << ", enforce_db_restore=" << (enforce_db_restore ? "true" : "false")
-                    << ", revert_order="
-                    << (revert_order == revert_order_t::restore_before_remove ? "restore_before_remove" : "remove_before_restore")
-                    << ", prefer_golden_if_current_missing=" << (prefer_golden_if_current_missing ? "true" : "false")
-                    << ")";
+  void run(const std::string_view reason) {
+    BOOST_LOG(info) << "Virtual display cleanup: begin (reason=" << reason << ")";
 
     const bool had_active_virtual_display = has_active_virtual_display();
     VDISPLAY::setWatchdogFeedingEnabled(false);
 
-    const auto try_helper_revert = [&]() {
-      if (!enforce_db_restore || result.helper_revert_dispatched) {
-        return;
-      }
-
-      result.helper_revert_dispatched = display_helper_integration::revert(prefer_golden_if_current_missing);
-      if (result.helper_revert_dispatched) {
-        result.database_restore_applied = true;
-      }
-    };
-
-    if (enforce_db_restore && revert_order == revert_order_t::restore_before_remove) {
-      try_helper_revert();
+    const bool virtual_displays_removed = VDISPLAY::removeAllVirtualDisplays();
+    if (had_active_virtual_display && wait_for_virtual_display_teardown(std::chrono::seconds(5))) {
+      BOOST_LOG(debug) << "Virtual display cleanup: teardown settled before restore.";
     }
 
-    const bool specific_display_removed = remove_specific_virtual_display(virtual_display_guid_bytes);
-    const bool tracked_displays_removed = VDISPLAY::removeAllVirtualDisplays();
-    result.virtual_displays_removed = specific_display_removed && tracked_displays_removed;
-    const bool should_wait_for_teardown_before_restore =
-      had_active_virtual_display &&
-      enforce_db_restore &&
-      (revert_order == revert_order_t::remove_before_restore || !result.helper_revert_dispatched);
-    if (should_wait_for_teardown_before_restore) {
-      constexpr auto kTeardownSettleTimeout = std::chrono::seconds(5);
-      if (wait_for_virtual_display_teardown(kTeardownSettleTimeout)) {
-        BOOST_LOG(debug) << "Virtual display cleanup: teardown settled before restore.";
-      }
-    }
+    const bool helper_revert_dispatched = display_helper_integration::revert();
+    const bool database_restore_applied = helper_revert_dispatched || restore_windows_display_database();
 
-    if (enforce_db_restore) {
-      if (revert_order == revert_order_t::remove_before_restore) {
-        try_helper_revert();
-      }
-
-      if (!result.helper_revert_dispatched) {
-        result.database_restore_applied = restore_windows_display_database();
-      }
-    }
-
-    BOOST_LOG(info) << "Virtual display cleanup: finished (reason=" << reason_text
+    BOOST_LOG(info) << "Virtual display cleanup: finished (reason=" << reason
                     << ", had_active_virtual_display=" << (had_active_virtual_display ? "true" : "false")
-                    << ", virtual_displays_removed=" << (result.virtual_displays_removed ? "true" : "false")
-                    << ", helper_revert_dispatched=" << (result.helper_revert_dispatched ? "true" : "false")
-                    << ", database_restore_applied=" << (result.database_restore_applied ? "true" : "false")
+                    << ", virtual_displays_removed=" << (virtual_displays_removed ? "true" : "false")
+                    << ", helper_revert_dispatched=" << (helper_revert_dispatched ? "true" : "false")
+                    << ", database_restore_applied=" << (database_restore_applied ? "true" : "false")
                     << ")";
-    return result;
   }
 }  // namespace platf::virtual_display_cleanup

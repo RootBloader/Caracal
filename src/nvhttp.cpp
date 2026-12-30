@@ -14,7 +14,6 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
-#include <filesystem>
 #include <fstream>
 #include <format>
 #include <future>
@@ -36,7 +35,6 @@
 // lib includes
 #include <boost/asio/ssl/context.hpp>
 #include <boost/asio/ssl/context_base.hpp>
-#include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/xml_parser.hpp>
 #include <Simple-Web-Server/server_http.hpp>
@@ -48,9 +46,8 @@
 #include "config.h"
 #include "config_schema.h"
 #include "display_device.h"
-#include "display_helper_integration.h"
+#include "platform/windows/display_helper_integration.h"
 #include "file_handler.h"
-#include "framegen_policy.h"
 #include "globals.h"
 #include "host_config.h"
 #include "httpcommon.h"
@@ -62,7 +59,7 @@
 #include "platform/common.h"
 #include "stream_commands.h"
 #include "rtsp.h"
-#include "system_tray.h"
+#include "state_storage.h"
 #include "utility.h"
 #include "uuid.h"
 #include "video.h"
@@ -77,7 +74,6 @@ namespace nvhttp {
 
   static constexpr std::string_view EMPTY_PROPERTY_TREE_ERROR_MSG = "Property tree is empty. Probably, control flow got interrupted by an unexpected C++ exception. This is a bug in Caracal. Moonlight-qt will report Malformed XML (missing root element)."sv;
 
-  namespace fs = std::filesystem;
   namespace pt = boost::property_tree;
 
   /**
@@ -586,6 +582,20 @@ namespace nvhttp {
    */
   using req_https_t = std::shared_ptr<typename SimpleWeb::ServerBase<SunshineHTTPS>::Request>;
   /**
+   * @brief Answer a request with an XML document and close the connection.
+   *
+   * @param response HTTP or HTTPS response object to populate.
+   * @param tree Document to send.
+   */
+  template<class Response>
+  void reply_xml(const Response &response, const pt::ptree &tree) {
+    std::ostringstream data;
+    pt::write_xml(data, tree);
+    response->write(data.str());
+    response->close_connection_after_response = true;
+  }
+
+  /**
    * @brief Refuse a paired-only route without a stored client certificate.
    */
   void unauthorized(resp_https_t response, req_https_t request) {
@@ -596,10 +606,7 @@ namespace nvhttp {
     tree.put("root.<xmlattr>.query", request->path);
     tree.put("root.<xmlattr>.status_message", "The client is not paired or is disabled.");
 
-    std::ostringstream data;
-    pt::write_xml(data, tree);
-    response->write(data.str());
-    response->close_connection_after_response = true;
+    reply_xml(response, tree);
   }
 
   bool is_client_enabled(const std::string_view cert_pem);
@@ -670,13 +677,8 @@ namespace nvhttp {
   void save_state() {
     pt::ptree root;
 
-    if (fs::exists(config::nvhttp.file_state)) {
-      try {
-        pt::read_json(config::nvhttp.file_state, root);
-      } catch (std::exception &e) {
-        BOOST_LOG(error) << "Couldn't read "sv << config::nvhttp.file_state << ": "sv << e.what();
-        return;
-      }
+    if (!statefile::load_tree(config::nvhttp.file_state, root)) {
+      return;
     }
 
     root.erase("root"s);
@@ -697,36 +699,21 @@ namespace nvhttp {
     }
     root.add_child("root.named_devices"s, named_cert_nodes);
 
-    try {
-      pt::write_json(config::nvhttp.file_state, root);
-    } catch (std::exception &e) {
-      BOOST_LOG(error) << "Couldn't write "sv << config::nvhttp.file_state << ": "sv << e.what();
-      return;
-    }
+    statefile::save_tree(config::nvhttp.file_state, root);
   }
 
   /**
    * @brief Load state from its backing store.
    */
   void load_state() {
-    if (!fs::exists(config::nvhttp.file_state)) {
-      BOOST_LOG(info) << "File "sv << config::nvhttp.file_state << " doesn't exist"sv;
-      http::unique_id = uuid_util::uuid_t::generate().string();
-      return;
-    }
-
     pt::ptree tree;
-    try {
-      pt::read_json(config::nvhttp.file_state, tree);
-    } catch (std::exception &e) {
-      BOOST_LOG(error) << "Couldn't read "sv << config::nvhttp.file_state << ": "sv << e.what();
-
+    if (!statefile::load_tree(config::nvhttp.file_state, tree)) {
       return;
     }
 
     auto unique_id_p = tree.get_optional<std::string>("root.uniqueid");
     if (!unique_id_p) {
-      // This file doesn't contain moonlight credentials
+      BOOST_LOG(info) << "No host id in "sv << config::nvhttp.file_state << "; creating one"sv;
       http::unique_id = uuid_util::uuid_t::generate().string();
       return;
     }
@@ -972,54 +959,20 @@ namespace nvhttp {
   }
 
   /**
-   * @brief Compute and store the stream-start frame-generation refresh policy for a session.
+   * @brief Set the refresh rate a session's virtual display starts at.
    *
-   * Mirrors Vibeshine's apply_framegen_refresh_policy in make_launch_session.
-   * The legacy capture mode requests a fixed 2x refresh from stream start;
-   * the dynamic mode starts at the client rate and is promoted by game
-   * activity while streaming; sessions on physical displays keep an empty
-   * policy. Must run before the display is configured so the virtual
-   * display request sees the result.
-   *
-   * @param launch_session Session whose framegen refresh fields are filled.
-   * @param uses_virtual_display Whether this session will stream from a virtual display.
+   * The legacy capture mode asks for a fixed 2x refresh from stream start. The
+   * dynamic mode starts at the client's rate and is raised while a full-screen
+   * window is on the display. A physical display keeps its own rate. Must run
+   * before the display is configured, so the virtual display request sees it.
    */
   void apply_framegen_refresh_policy(rtsp_stream::launch_session_t &launch_session, bool uses_virtual_display) {
-    const auto framegen_policy = framegen::make_stream_start_policy({
-      .fps = launch_session.fps,
-      .frame_generation_enabled = launch_session.frame_generation_enabled,
-      .gen1_framegen_fix = launch_session.gen1_framegen_fix,
-      .gen2_framegen_fix = launch_session.gen2_framegen_fix,
-      .lossless_scaling_framegen = launch_session.lossless_scaling_framegen,
-      .lossless_rtss_limit = launch_session.lossless_scaling_rtss_limit,
-      .frame_generation_provider = launch_session.frame_generation_provider,
-      .uses_virtual_display = uses_virtual_display,
-      .capture_mode = config::video.capture,
-      // Caracal has no WGC-default heuristic (Vibeshine's
-      // platf::dxgi::should_use_wgc_default); the field only feeds effective_wgc_capture,
-      // which nothing here consumes.
-      .auto_capture_uses_wgc = false,
-      .auto_virtual_framegen_limiter = config::frame_limiter.virtual_display_limiter_enabled(),
-      .virtual_display_refresh_multiplier = config::frame_limiter.fixed_virtual_display_refresh_multiplier(),
-    });
-    launch_session.framegen_refresh_rate = framegen_policy.framegen_refresh_rate;
-    launch_session.framegen_refresh_multiplier = framegen_policy.refresh_multiplier;
-  }
-
-  /**
-   * @brief Compute the framegen refresh policy from the session's own virtual display request.
-   *
-   * @param launch_session Session whose framegen refresh fields are filled.
-   */
-  void apply_framegen_refresh_policy(rtsp_stream::launch_session_t &launch_session) {
-    const auto config_mode = config::video.virtual_display_mode;
-    const bool config_selects_virtual =
-      config_mode == config::video_t::virtual_display_mode_e::per_client ||
-      config_mode == config::video_t::virtual_display_mode_e::shared;
-    apply_framegen_refresh_policy(
-      launch_session,
-      launch_session.virtual_display || config_selects_virtual
-    );
+    const int multiplier = uses_virtual_display ? config::frame_limiter.fixed_virtual_display_refresh_multiplier() : 1;
+    launch_session.framegen_refresh_multiplier = multiplier;
+    launch_session.framegen_refresh_rate.reset();
+    if (multiplier > 1 && launch_session.fps > 0) {
+      launch_session.framegen_refresh_rate = rtsp_stream::saturating_refresh_fps(launch_session.fps, multiplier);
+    }
   }
 
   /**
@@ -1091,8 +1044,7 @@ namespace nvhttp {
     // client-identity lookup, so client_uuid is always empty and this is always
     // the uniqueid -- which is what the reuse lookup needs, since it is the
     // same string on every launch from a given client. Shared mode keys every
-    // client to the host's persistent virtual display UUID, the same one
-    // VDISPLAY::sharedVirtualDisplayGuid() is derived from.
+    // client to the host's persistent virtual display UUID.
     const std::string virtual_display_stable_id =
       shared_virtual_display_mode ?
         VDISPLAY::persistentVirtualDisplayUuid().string() :
@@ -1256,7 +1208,6 @@ namespace nvhttp {
     auto display_info = VDISPLAY::createVirtualDisplay(
       virtual_display_stable_id.c_str(),
       client_label.c_str(),
-      nullptr,
       vd_width,
       vd_height,
       vd_fps,
@@ -1805,11 +1756,7 @@ namespace nvhttp {
     pt::ptree tree;
 
     auto fg = util::fail_guard([&]() {
-      std::ostringstream data;
-
-      pt::write_xml(data, tree);
-      response->write(data.str());
-      response->close_connection_after_response = true;
+      reply_xml(response, tree);
     });
 
     // Destruction runs in reverse: the lock drops first, then this raises what
@@ -1904,9 +1851,6 @@ namespace nvhttp {
           getservercert(ptr->second, tree, pin);
           return;
         } else {
-#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-          system_tray::update_tray_require_pin();
-#endif
           // Caracal: with the web UI gone, the PIN arrives through the
           // Caracal window's Pair a Device sheet, the console prompt, or
           // `Caracal --pair`.
@@ -2169,11 +2113,7 @@ namespace nvhttp {
 
     pt::ptree tree;
     auto fg = util::fail_guard([&]() {
-      std::ostringstream data;
-
-      pt::write_xml(data, tree);
-      response->write(data.str());
-      response->close_connection_after_response = true;
+      reply_xml(response, tree);
     });
 
     if (!net::normalize_address(request->remote_endpoint().address()).is_loopback()) {
@@ -2212,6 +2152,42 @@ namespace nvhttp {
   }
 
   /**
+   * @brief Client certificate named by a jumpstart request.
+   */
+  struct jumpstart_client_t {
+    std::string cert_pem;  ///< Certificate as the client sent it.
+    std::string fingerprint;  ///< Fingerprint nonces and outcomes are kept under.
+  };
+
+  /**
+   * @brief Read the `clientcert` parameter, or put the refusal in the reply.
+   *
+   * @param request HTTP request data from the client.
+   * @param tree Reply that receives the error status.
+   * @return The certificate, or nothing when it is missing or invalid.
+   */
+  std::optional<jumpstart_client_t> jumpstart_client(const req_https_t &request, pt::ptree &tree) {
+    const auto refuse = [&](const char *message) {
+      tree.put("root.<xmlattr>.status_code", 400);
+      tree.put("root.<xmlattr>.status_message", message);
+      return std::nullopt;
+    };
+
+    const auto args = request->parse_query_string();
+    const auto it = args.find("clientcert"s);
+    if (it == std::end(args) || it->second.empty() || it->second.size() > 16384) {
+      return refuse("Missing or oversized clientcert parameter");
+    }
+
+    auto cert_pem = util::from_hex_vec(it->second, true);
+    auto fingerprint = jumpstart::cert_fingerprint(cert_pem);
+    if (fingerprint.empty()) {
+      return refuse("clientcert is not a valid certificate");
+    }
+    return jumpstart_client_t {std::move(cert_pem), std::move(fingerprint)};
+  }
+
+  /**
    * @brief Issue a jumpstart nonce for the requesting client certificate.
    *
    * The client asks for a nonce here over TLS, then signs it into jumpstart.txt
@@ -2230,29 +2206,15 @@ namespace nvhttp {
 
     pt::ptree tree;
     auto fg = util::fail_guard([&]() {
-      std::ostringstream data;
-
-      pt::write_xml(data, tree);
-      response->write(data.str());
-      response->close_connection_after_response = true;
+      reply_xml(response, tree);
     });
 
-    auto args = request->parse_query_string();
-    auto it = args.find("clientcert"s);
-    if (it == std::end(args) || it->second.empty() || it->second.size() > 16384) {
-      tree.put("root.<xmlattr>.status_code", 400);
-      tree.put("root.<xmlattr>.status_message", "Missing or oversized clientcert parameter");
+    const auto client = jumpstart_client(request, tree);
+    if (!client) {
       return;
     }
 
-    auto cert_pem = util::from_hex_vec(it->second, true);
-    if (jumpstart::cert_fingerprint(cert_pem).empty()) {
-      tree.put("root.<xmlattr>.status_code", 400);
-      tree.put("root.<xmlattr>.status_message", "clientcert is not a valid certificate");
-      return;
-    }
-
-    auto nonce = jumpstart::issue_nonce(cert_pem);
+    auto nonce = jumpstart::issue_nonce(client->cert_pem);
     if (nonce.empty()) {
       tree.put("root.<xmlattr>.status_code", 503);
       tree.put("root.<xmlattr>.status_message", "Too many pending jumpstart requests, try again later");
@@ -2308,30 +2270,15 @@ namespace nvhttp {
 
     pt::ptree tree;
     auto fg = util::fail_guard([&]() {
-      std::ostringstream data;
-
-      pt::write_xml(data, tree);
-      response->write(data.str());
-      response->close_connection_after_response = true;
+      reply_xml(response, tree);
     });
 
-    auto args = request->parse_query_string();
-    auto it = args.find("clientcert"s);
-    if (it == std::end(args) || it->second.empty() || it->second.size() > 16384) {
-      tree.put("root.<xmlattr>.status_code", 400);
-      tree.put("root.<xmlattr>.status_message", "Missing or oversized clientcert parameter");
+    const auto client = jumpstart_client(request, tree);
+    if (!client) {
       return;
     }
 
-    auto cert_pem = util::from_hex_vec(it->second, true);
-    auto fingerprint = jumpstart::cert_fingerprint(cert_pem);
-    if (fingerprint.empty()) {
-      tree.put("root.<xmlattr>.status_code", 400);
-      tree.put("root.<xmlattr>.status_message", "clientcert is not a valid certificate");
-      return;
-    }
-
-    auto status = jumpstart::attempt_status(fingerprint);
+    auto status = jumpstart::attempt_status(client->fingerprint);
     switch (status.state) {
       case jumpstart::attempt_status_t::state_e::waiting:
         tree.put("root.state", "waiting");
@@ -2519,26 +2466,7 @@ namespace nvhttp {
     tree.put("root.SessionActive", session_active ? 1 : 0);
     tree.put("root.state", session_active ? "SUNSHINE_SERVER_BUSY" : "SUNSHINE_SERVER_FREE");
 
-    std::ostringstream data;
-
-    pt::write_xml(data, tree);
-    response->write(data.str());
-    response->close_connection_after_response = true;
-  }
-
-  nlohmann::json get_all_clients() {
-    std::lock_guard lg {trust_mutex};
-    nlohmann::json named_cert_nodes = nlohmann::json::array();
-    client_t &client = client_root;
-    for (auto &named_cert : client.named_devices) {
-      nlohmann::json named_cert_node;
-      named_cert_node["name"] = named_cert.name;
-      named_cert_node["uuid"] = named_cert.uuid;
-      named_cert_node["enabled"] = named_cert.enabled;
-      named_cert_nodes.push_back(named_cert_node);
-    }
-
-    return named_cert_nodes;
+    reply_xml(response, tree);
   }
 
   /**
@@ -2558,15 +2486,11 @@ namespace nvhttp {
     std::string who = request->remote_endpoint().address().to_string();
     std::string mode;
     auto g = util::fail_guard([&]() {
-      std::ostringstream data;
-
       if (tree.empty()) {
         BOOST_LOG(error) << EMPTY_PROPERTY_TREE_ERROR_MSG;
       }
 
-      pt::write_xml(data, tree);
-      response->write(data.str());
-      response->close_connection_after_response = true;
+      reply_xml(response, tree);
 
       const auto status = tree.get<int>("root.<xmlattr>.status_code", 0);
       if (status == 200) {
@@ -2743,15 +2667,11 @@ namespace nvhttp {
     std::string mode;
     std::string outcome = "joined the running desktop session";
     auto g = util::fail_guard([&]() {
-      std::ostringstream data;
-
       if (tree.empty()) {
         BOOST_LOG(error) << EMPTY_PROPERTY_TREE_ERROR_MSG;
       }
 
-      pt::write_xml(data, tree);
-      response->write(data.str());
-      response->close_connection_after_response = true;
+      reply_xml(response, tree);
 
       const auto status = tree.get<int>("root.<xmlattr>.status_code", 0);
       if (status == 200) {
@@ -2902,11 +2822,7 @@ namespace nvhttp {
 
     pt::ptree tree;
     auto g = util::fail_guard([&]() {
-      std::ostringstream data;
-
-      pt::write_xml(data, tree);
-      response->write(data.str());
-      response->close_connection_after_response = true;
+      reply_xml(response, tree);
     });
 
     tree.put("root.cancel", 1);
@@ -3683,7 +3599,7 @@ namespace nvhttp {
   /**
    * @brief Build the paired-client list for the pairing-management endpoint.
    *
-   * Richer than get_all_clients: every entry also carries the certificate
+   * Every entry carries the certificate
    * fingerprint (SHA-256 over the DER, the form jumpstart prints) and the
    * pairing time, so the native app can show and manage devices without the
    * web UI.
@@ -3867,10 +3783,7 @@ namespace nvhttp {
 
     pt::ptree tree;
     auto done = util::fail_guard([&]() {
-      std::ostringstream data;
-      pt::write_xml(data, tree);
-      response->write(data.str());
-      response->close_connection_after_response = true;
+      reply_xml(response, tree);
     });
 
     const auto args = request->parse_query_string();
@@ -4196,19 +4109,6 @@ namespace nvhttp {
       }
     }
     return false;
-  }
-
-  /**
-   * @brief Get cert by UUID.
-   */
-  std::string get_cert_by_uuid(const std::string_view uuid) {
-    std::lock_guard lg {trust_mutex};
-    for (const auto &named_cert : client_root.named_devices) {
-      if (named_cert.uuid == uuid) {
-        return named_cert.cert;
-      }
-    }
-    return {};
   }
 
   /**

@@ -42,13 +42,6 @@ namespace stream {
     uint32_t encryptionFlagsEnabled;  ///< Bitmask of GameStream encryption features enabled for the session.
 
     std::optional<int> gcmap;  ///< Optional game-controller mapping override from the launch request.
-    bool gen1_framegen_fix = false;  ///< Whether the gen1 frame-generation capture fix is active.
-    bool gen2_framegen_fix = false;  ///< Whether the gen2 frame-generation capture fix is active.
-    bool frame_generation_enabled = false;  ///< Whether frame generation is enabled for the session.
-    bool lossless_scaling_framegen = false;  ///< Whether Lossless Scaling frame generation is selected.
-    std::string frame_generation_provider;  ///< Frame-generation provider selected for the session.
-    std::optional<int> lossless_scaling_target_fps;  ///< Target FPS requested for Lossless Scaling.
-    std::optional<int> lossless_scaling_rtss_limit;  ///< RTSS frame limit requested for Lossless Scaling.
   };
 
   namespace session {

@@ -648,15 +648,12 @@ namespace config {
       video_t::dd_t::refresh_rate_option_e::automatic,  // refresh_rate_option
       {},  // manual_refresh_rate
       video_t::dd_t::hdr_option_e::automatic,  // hdr_option
-      60s,  // config_revert_delay
       true,  // config_revert_on_disconnect
-      false,  // always_restore_from_golden
       125,  // virtual_display_scale_percent
       0,  // virtual_display_permanent_count
       false,  // virtual_display_permanent_count_configured
       {},  // snapshot_exclude_devices
-      {},  // mode_remapping
-      {}  // wa
+      {}  // mode_remapping
     },  // display_device
 
     0,  // max_bitrate
@@ -724,7 +721,6 @@ namespace config {
     true,  // back as touchpad click enabled (manual DS4 only)
     true,  // client gamepads with motion events are emulated as DS4
     true,  // client gamepads with touchpads are emulated as DS4
-    true,  // ds5_inputtino_randomize_mac
 
     true,  // keyboard enabled
     true,  // mouse enabled
@@ -994,34 +990,6 @@ namespace config {
       if (temp == allowed_val) {
         input = std::move(temp);
         return;
-      }
-    }
-  }
-
-  /**
-   * @brief Parse a comma-separated string setting into a list.
-   *
-   * @param vars Configuration key-value map.
-   * @param name Setting name.
-   * @param output Parsed string list.
-   */
-  void string_list_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, std::vector<std::string> &output) {  // NOSONAR(cpp:S6045): transparent hasher not available for unordered_map in this codebase
-    std::string temp;
-    string_f(vars, name, temp);
-
-    if (temp.empty()) {
-      return;
-    }
-
-    output.clear();
-    std::stringstream ss(temp);
-    std::string item;
-    while (std::getline(ss, item, ',')) {
-      // Trim whitespace
-      item.erase(0, item.find_first_not_of(" \t\r\n"));
-      item.erase(item.find_last_not_of(" \t\r\n") + 1);
-      if (!item.empty()) {
-        output.push_back(item);
       }
     }
   }
@@ -1655,15 +1623,7 @@ namespace config {
     generic_f(vars, "dd_refresh_rate_option", video.dd.refresh_rate_option, dd::refresh_rate_option_from_view);
     string_f(vars, "dd_manual_refresh_rate", video.dd.manual_refresh_rate);
     generic_f(vars, "dd_hdr_option", video.dd.hdr_option, dd::hdr_option_from_view);
-    {
-      int value = -1;
-      int_between_f(vars, "dd_config_revert_delay", value, {0, std::numeric_limits<int>::max()});
-      if (value >= 0) {
-        video.dd.config_revert_delay = std::chrono::milliseconds {value};
-      }
-    }
     bool_f(vars, "dd_config_revert_on_disconnect", video.dd.config_revert_on_disconnect);
-    bool_f(vars, "dd_always_restore_from_golden", video.dd.always_restore_from_golden);
     {
       int value = video.dd.virtual_display_scale_percent;
       int_f(vars, "dd_virtual_display_scale", value);
@@ -1689,13 +1649,6 @@ namespace config {
     }
     generic_f(vars, "dd_snapshot_exclude_devices", video.dd.snapshot_exclude_devices, dd::snapshot_exclude_devices_from_view);
     generic_f(vars, "dd_mode_remapping", video.dd.mode_remapping, dd::mode_remapping_from_view);
-    {
-      int value = 0;
-      int_between_f(vars, "dd_wa_hdr_toggle_delay", value, {0, 3000});
-      video.dd.wa.hdr_toggle_delay = std::chrono::milliseconds {value};
-    }
-    bool_f(vars, "dd_wa_dummy_plug_hdr10", video.dd.wa.dummy_plug_hdr10);
-
     int_f(vars, "max_bitrate", video.max_bitrate);
     double_between_f(vars, "minimum_fps_target", video.minimum_fps_target, {0.0, 1000.0});
     bool_f(vars, "wgc_pacing_smoothing", video.wgc_pacing_smoothing);
@@ -1728,11 +1681,6 @@ namespace config {
         }
       }
     }
-    // The dummy plug HDR10 workaround used to force frame_limiter_disable_vsync on
-    // here, to borrow the best-effort refresh forcing that setting drove. It never
-    // took effect: the only reader immediately cleared should_force_refresh again
-    // whenever dummy plug mode was set without a framegen fix. Both are gone.
-
     path_f(vars, "pkey", nvhttp.pkey);
     path_f(vars, "cert", nvhttp.cert);
     string_f(vars, "sunshine_name", nvhttp.sunshine_name);
@@ -1792,8 +1740,6 @@ namespace config {
     bool_f(vars, "ds4_back_as_touchpad_click", input.ds4_back_as_touchpad_click);
     bool_f(vars, "motion_as_ds4", input.motion_as_ds4);
     bool_f(vars, "touchpad_as_ds4", input.touchpad_as_ds4);
-    // ds5_inputtino_randomize_mac is no longer read: inputtino is the Linux
-    // gamepad backend, and Windows emulates pads through ViGEm.
 
     bool_f(vars, "mouse", input.mouse);
     bool_f(vars, "cursor_sync", input.cursor_sync);

@@ -658,22 +658,6 @@ namespace platf {
     return port;
   }
 
-  util::point_t get_mouse_loc(input_t &input) {
-    POINT p;
-    if (!GetCursorPos(&p)) {
-      auto input_desktop = syncThreadDesktop();
-      if (!input_desktop || !GetCursorPos(&p)) {
-        return util::point_t {0.0, 0.0};
-      }
-      _lastKnownInputDesktop = input_desktop;
-    }
-
-    return util::point_t {
-      (double) p.x,
-      (double) p.y
-    };
-  }
-
   std::optional<cursor_state_t> cursor_state(input_t &input) {
     POINT position {};
     if (!GetCursorPos(&position)) {

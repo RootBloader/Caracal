@@ -315,20 +315,4 @@ namespace nvhttp {
    * @return The trimmed name, or empty when it is refused.
    */
   std::string clean_client_name(std::string_view raw, std::string &why);
-  /**
-   * @brief Get cert by UUID.
-   *
-   * @param uuid Client UUID being looked up or removed.
-   * @return PEM certificate for the paired client, or an empty string when unknown.
-   */
-  std::string get_cert_by_uuid(std::string_view uuid);
-
-  /**
-   * @brief Get all paired clients.
-   * @return The list of all paired clients.
-   * @examples
-   * nlohmann::json clients = nvhttp::get_all_clients();
-   * @examples_end
-   */
-  nlohmann::json get_all_clients();
 }  // namespace nvhttp

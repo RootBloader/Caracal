@@ -109,13 +109,6 @@ namespace lifetime {
    * @brief Breaks into the debugger or terminates Sunshine if no debugger is attached.
    */
   void debug_trap();
-
-  /**
-   * @brief Get the argv array passed to main().
-   *
-   * @return Original argument vector captured from main().
-   */
-  char **get_argv();
 }  // namespace lifetime
 
 /**

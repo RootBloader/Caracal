@@ -62,7 +62,7 @@ namespace platf::color_profile_recovery {
       std::optional<std::wstring> current(const std::wstring &display, const slot_t slot) override {
         std::wstring name;
         if (!with_list(slot.system_wide, [&]() {
-              name = VDISPLAY::get_display_default_color_profile(display, windows_slot(slot), slot.system_wide).value_or(L"");
+              name = VDISPLAY::get_display_color_profile(display, windows_slot(slot), slot.system_wide).value_or(L"");
             })) {
           return std::nullopt;
         }
@@ -72,7 +72,7 @@ namespace platf::color_profile_recovery {
       bool assign(const std::wstring &display, const slot_t slot, const std::wstring &profile) override {
         bool assigned = false;
         with_list(slot.system_wide, [&]() {
-          assigned = VDISPLAY::set_display_default_color_profile(display, profile, windows_slot(slot), slot.system_wide).success;
+          assigned = VDISPLAY::set_display_color_profile(display, profile, windows_slot(slot), slot.system_wide).success;
         });
         return assigned;
       }

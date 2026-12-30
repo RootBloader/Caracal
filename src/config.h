@@ -128,14 +128,6 @@ namespace config {
      */
     struct dd_t {
       /**
-       * @brief Compatibility workarounds for display-device control.
-       */
-      struct workarounds_t {
-        std::chrono::milliseconds hdr_toggle_delay;  ///< Specify whether to apply HDR high-contrast color workaround and what delay to use.
-        bool dummy_plug_hdr10;  ///< Force 30 Hz and HDR for physical dummy plugs (requires VSYNC override).
-      };
-
-      /**
        * @brief Selects how Sunshine prepares the active display before streaming.
        */
       enum class config_option_e {
@@ -197,16 +189,13 @@ namespace config {
       refresh_rate_option_e refresh_rate_option;  ///< Refresh-rate selection mode selected by configuration.
       std::string manual_refresh_rate;  ///< Manual refresh rate in case `refresh_rate_option == refresh_rate_option_e::manual`.
       hdr_option_e hdr_option;  ///< HDR-selection mode selected by configuration.
-      std::chrono::milliseconds config_revert_delay;  ///< Time to wait before reverting settings after a stream ends.
       bool config_revert_on_disconnect;  ///< Specify whether to revert display configuration on client disconnect.
 
-      bool always_restore_from_golden;  ///< When true, prefer golden snapshot over session snapshots during restore (reduces stuck virtual screens).
       int virtual_display_scale_percent;  ///< Windows scale for virtual displays (0 preserves Windows' existing choice).
       int virtual_display_permanent_count;  ///< Number of always-present virtual displays to request when explicitly configured.
       bool virtual_display_permanent_count_configured;  ///< False preserves installs that predate this setting.
       std::vector<std::string> snapshot_exclude_devices;  ///< Device IDs to skip when saving display snapshots.
       mode_remapping_t mode_remapping;  ///< Display mode remapping rules grouped by automatic selection mode.
-      workarounds_t wa;  ///< Display-device compatibility workarounds.
     } dd;  ///< Display-device integration settings.
 
     int max_bitrate;  ///< Maximum bitrate ceiling in kbps for bitrate requested from the client.
@@ -301,7 +290,6 @@ namespace config {
     bool ds4_back_as_touchpad_click;  ///< Map the DS4 Back button to a touchpad click.
     bool motion_as_ds4;  ///< Expose motion controls through the DS4 protocol.
     bool touchpad_as_ds4;  ///< Expose touchpad input through the DS4 protocol.
-    bool ds5_inputtino_randomize_mac;  ///< Randomize the inputtino DualSense MAC address.
 
     bool keyboard;  ///< Enable keyboard input from clients.
     bool mouse;  ///< Enable mouse input from clients.
@@ -352,13 +340,6 @@ namespace config {
         ///< fullscreen window comes forward, which is 960 Hz on a 240 fps stream.
 
     /**
-     * @return Whether the virtual-display limiter is enabled.
-     */
-    [[nodiscard]] bool virtual_display_limiter_enabled() const {
-      return virtual_display_capture_mode != virtual_display_capture_mode_e::disabled;
-    }
-
-    /**
      * @return Whether game-aware virtual-display refresh switching is enabled.
      */
     [[nodiscard]] bool game_aware_virtual_display_refresh_enabled() const {
@@ -382,7 +363,6 @@ namespace config {
       FRESH_STATE,  ///< Do not load or save state
       FORCE_VIDEO_HEADER_REPLACE,  ///< force replacing headers inside video data
       UPNP,  ///< Try Universal Plug 'n Play
-      CONST_PIN,  ///< Use "universal" pin
       FLAG_SIZE  ///< Number of flags
     };
   }  // namespace flag

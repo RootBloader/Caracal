@@ -111,16 +111,8 @@ namespace caracal_ui {
     /**
      * @brief Record that the settings window failed to appear.
      *
-     * This used to start the C++ tray as a second notification-area icon so a
-     * host whose window would not open could still be quit. It was the wrong
-     * trade. The two icons carried two Quit commands and two Restart commands
-     * for one product, the second icon outlived the condition that justified it
-     * whenever the window merely arrived late, and removing it again needed a
-     * lock, a liveness re-check and a twenty-iteration retry loop because
-     * end_tray() is a no-op until the tray thread has reached tray_init().
-     *
-     * There is exactly one icon now, and it belongs to the settings window.
-     * Quit and Restart live there and act on the pair: Quit exits the host with
+     * There is one tray icon and it belongs to the settings window. Quit and
+     * Restart live there and act on the pair: Quit exits the host with
      * ERROR_SHUTDOWN_IN_PROGRESS, which is the one code that stops the service
      * rather than having it respawn the host, and the host announces
      * host_exiting on the way down so the window closes with it. Restart goes
@@ -128,9 +120,7 @@ namespace caracal_ui {
      *
      * If the window genuinely cannot open, the host keeps streaming and says so
      * here. It is reachable through the Start Menu shortcut, and it can be
-     * stopped with `sc stop CaracalService`. That is a worse failure mode than a
-     * fallback icon on the rare occasion it fires, and a better product every
-     * other time.
+     * stopped with `sc stop CaracalService`.
      */
     void report_ui_failure(const char *why) {
       BOOST_LOG(error) << "Caracal UI: "sv << why
@@ -162,8 +152,7 @@ namespace caracal_ui {
     /**
      * @brief Grants SYNCHRONIZE to Everyone on this thread's handle.
      *
-     * Lifted from the C++ tray, which needed it for the same reason: when the
-     * host runs as SYSTEM, Explorer cannot open the thread handle to watch for
+     * When the host runs as SYSTEM, Explorer cannot open the thread handle to watch for
      * the thread dying, and a stale tray icon is left behind forever if the
      * process goes down unexpectedly.
      */
@@ -290,8 +279,7 @@ namespace caracal_ui {
                       << ", shell present, handing control to the managed entry point"sv;
 
       // From here the watchdog starts counting. Not before: a host sitting at a
-      // logon screen has no desktop, and the C++ tray could not register on one
-      // either, so there is nothing there to fall back to.
+      // logon screen has no desktop to show a window on.
       SetEvent(g_shell_ready);
 
       // After the shell gate, not before: a host that starts at the logon screen
@@ -565,10 +553,8 @@ namespace caracal_ui {
       return false;
     }
 
-    // Started separately, and its failure is not the UI's failure. Returning
-    // false here would have the caller start the C++ tray beside a managed one
-    // that is coming up perfectly well, which is the one thing this whole
-    // arrangement is supposed to make impossible.
+    // Started separately, and its failure is not the UI's failure: the window is
+    // coming up without it, so this doesn't return false.
     try {
       g_watchdog_thread = std::thread(watchdog_body);
     } catch (const std::exception &e) {

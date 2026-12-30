@@ -12,16 +12,6 @@
  */
 namespace file_handler {
   /**
-   * @brief Get the parent directory of a file or directory.
-   * @param path The path of the file or directory.
-   * @return The parent directory.
-   * @examples
-   * std::string parent_dir = get_parent_directory("path/to/file");
-   * @examples_end
-   */
-  std::string get_parent_directory(const std::string &path);
-
-  /**
    * @brief Make a directory.
    * @param path The path of the directory.
    * @return `true` on success, `false` on failure.

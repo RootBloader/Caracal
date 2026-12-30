@@ -146,30 +146,6 @@ public static class ServiceControl
         ApplyDelayedAutoStart(created, startType == ServiceStartType.AutomaticDelayed);
     }
 
-    public static void SetStartType(string name, ServiceStartType startType)
-    {
-        using var manager = OpenManager(SC_MANAGER_ALL_ACCESS);
-        using var service = OpenServiceHandle(manager, name, SERVICE_CHANGE_CONFIG | SERVICE_QUERY_CONFIG);
-        if (service.IsInvalid)
-        {
-            throw new Win32Exception(Marshal.GetLastWin32Error(), $"No {name} service to configure.");
-        }
-
-        uint win32StartType = startType == ServiceStartType.AutomaticDelayed
-            ? (uint)ServiceStartType.Automatic
-            : (uint)startType;
-
-        if (!ChangeServiceConfig(
-                service, SERVICE_NO_CHANGE, win32StartType, SERVICE_NO_CHANGE,
-                null, null, IntPtr.Zero, null, null, null, null))
-        {
-            throw new Win32Exception(Marshal.GetLastWin32Error(),
-                $"Could not set the start type of {name}.");
-        }
-
-        ApplyDelayedAutoStart(service, startType == ServiceStartType.AutomaticDelayed);
-    }
-
     /// <summary>
     /// Stops the service and waits for it to actually be stopped, which is the
     /// behaviour `net stop` has and `sc stop` does not. Progress is reported as a

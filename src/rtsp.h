@@ -79,15 +79,8 @@ namespace rtsp_stream {
     /// @brief Pre-virtual-display device refresh rates captured before VD creation.
     /// Maps device_id to {numerator, denominator} of the original refresh rate.
     std::optional<std::map<std::string, std::pair<unsigned int, unsigned int>>> pre_virtual_display_refresh_rates;
-    bool gen1_framegen_fix = false;  ///< Whether the gen1 frame-generation capture fix is active.
-    bool gen2_framegen_fix = false;  ///< Whether the gen2 frame-generation capture fix is active.
-    bool frame_generation_enabled = false;  ///< Whether frame generation is enabled for the session.
-    bool lossless_scaling_framegen = false;  ///< Whether Lossless Scaling frame generation is selected.
     std::optional<int> framegen_refresh_rate;  ///< Refresh rate requested for frame-generation capture.
     int framegen_refresh_multiplier = 1;  ///< Refresh multiplier applied for frame-generation capture.
-    std::string frame_generation_provider;  ///< Frame-generation provider selected for the session.
-    std::optional<int> lossless_scaling_target_fps;  ///< Target FPS requested for Lossless Scaling.
-    std::optional<int> lossless_scaling_rtss_limit;  ///< RTSS frame limit requested for Lossless Scaling.
 
     std::optional<crypto::cipher::gcm_t> rtsp_cipher;  ///< AES-GCM cipher used once encrypted RTSP is negotiated.
     std::string rtsp_url_scheme;  ///< URL scheme selected by the RTSP SETUP flow.
@@ -141,16 +134,6 @@ namespace rtsp_stream {
    */
   inline bool effective_10bit_sdr_requested(const launch_session_t &session) {
     return effective_10bit_sdr_requested(session.prefer_sdr_10bit, session.enable_hdr, session.force_sdr);
-  }
-
-  /**
-   * @brief Return whether a frame-generation capture fix is active for a session.
-   *
-   * @param session Launch session holding the frame-generation flags.
-   * @return True when either capture fix generation is active.
-   */
-  inline bool framegen_capture_fix_enabled(const launch_session_t &session) {
-    return session.gen1_framegen_fix || session.gen2_framegen_fix;
   }
 
   /**

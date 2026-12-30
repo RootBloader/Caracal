@@ -91,12 +91,6 @@ namespace platf::dxgi {
    */
   bool should_use_wgc_default();
   /**
-   * @brief Get the description of the adapter currently used for capture.
-   *
-   * @return Adapter description, or an empty string when unknown.
-   */
-  std::string current_display_adapter_name();
-  /**
    * @brief Owning COM pointer for a DXGI 1.1 device interface.
    */
   using dxgi1_t = util::safe_ptr<IDXGIDevice1, Release<IDXGIDevice1>>;
@@ -776,22 +770,6 @@ namespace platf::dxgi {
   };
 
   /**
-   * Display backend that uses Windows.Graphics.Capture with a software encoder.
-   * This now always uses IPC implementation via display_wgc_ipc_ram_t.
-   */
-  class display_wgc_ram_t {
-  public:
-    /**
-     * @brief Factory method for initializing WGC RAM capture backend.
-     * Always returns the IPC implementation for Windows.Graphics.Capture using a software encoder.
-     * @param config Video configuration parameters.
-     * @param display_name Name of the display to capture.
-     * @return Shared pointer to the initialized display backend.
-     */
-    static std::shared_ptr<display_t> create(const ::video::config_t &config, const std::string &display_name);
-  };
-
-  /**
    * @class display_wgc_vram_t
    * @brief Factory class for initializing Windows.Graphics.Capture (WGC) display backends using VRAM.
    * Provides a static factory method to create and initialize a display backend for capturing
@@ -868,16 +846,6 @@ namespace platf::dxgi {
 
   protected:
     /**
-     * @brief Acquires the next frame from the display.
-     * @param timeout Maximum time to wait for a frame.
-     * @param src Output parameter for the source texture.
-     * @param frame_qpc Output parameter for the frame's QPC timestamp.
-     * @param cursor_visible Whether the cursor should be included in the capture.
-     * @return Status of the frame acquisition operation.
-     */
-    capture_e acquire_next_frame(std::chrono::milliseconds timeout, texture2d_t &src, uint64_t &frame_qpc, bool cursor_visible);
-
-    /**
      * @brief Releases resources or state after a snapshot.
      * @return Status of the release operation.
      */
@@ -887,7 +855,6 @@ namespace platf::dxgi {
     std::unique_ptr<class ipc_session_t> _ipc_session;
     ::video::config_t _config;
     std::string _display_name;
-    bool _session_initialized_logged = false;
     bool _frame_locked = false;
     std::shared_ptr<platf::img_t> _last_cached_frame;
     std::chrono::steady_clock::time_point _wgc_stall_start {};  ///< Start of the current frame-wait stall (zero when frames are flowing).
