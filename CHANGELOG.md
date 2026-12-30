@@ -5,6 +5,8 @@ itself are in its own history.
 
 ## [Unreleased]
 
+## [2.5.3] - 2026-12-29
+
 - Stopping Caracal no longer waits for a UPnP search to finish. With no IPv6 gateway on the network, that search takes 16 seconds & repeats every two minutes.
 
 ## [2.5.2] - 2026-12-29
