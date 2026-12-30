@@ -4,6 +4,8 @@
  */
 // standard includes
 #include <stddef.h>  // workaround for type_t error in miniupnpc 2.3.3, see https://github.com/miniupnp/miniupnp/commit/e263ab6f56c382e10fed31347ec68095d691a0e8
+#include <future>
+#include <thread>
 
 // lib includes
 #include <miniupnpc/miniupnpc.h>
@@ -81,6 +83,31 @@ namespace upnp {
   }
 
   /**
+   * @brief Search the network for UPnP gateways, giving up as soon as Caracal shuts down.
+   * @details miniupnpc can't cancel a search, and one that finds no IPv6 gateway takes 16 seconds.
+   * A shutdown leaves the search's thread behind, so that thread touches nothing but its own result.
+   * @param ip_version `IPv4` or `IPv6`.
+   * @return The devices found, or null after an error or a shutdown.
+   */
+  static device_t discover(int ip_version) {
+    std::promise<device_t> found;
+    auto result = found.get_future();
+    std::thread([ip_version, found = std::move(found)]() mutable {
+      int err = 0;
+      device_t device {upnpDiscover(2000, nullptr, nullptr, 0, ip_version, 2, &err)};
+      found.set_value(err ? device_t {} : std::move(device));
+    }).detach();
+
+    auto shutdown_event = mail::man->event<bool>(mail::shutdown);
+    while (result.wait_for(100ms) != std::future_status::ready) {
+      if (shutdown_event->peek()) {
+        return {};
+      }
+    }
+    return result.get();
+  }
+
+  /**
    * @brief RAII helper that runs shutdown cleanup when destroyed.
    */
   class deinit_t: public platf::deinit_t {
@@ -117,9 +144,8 @@ namespace upnp {
      * @return `true` if the pinholes were opened successfully.
      */
     bool create_ipv6_pinholes() {
-      int err;
-      device_t device {upnpDiscover(2000, nullptr, nullptr, 0, IPv6, 2, &err)};
-      if (!device || err) {
+      auto device = discover(IPv6);
+      if (!device) {
         BOOST_LOG(debug) << "Couldn't discover any IPv6 UPNP devices"sv;
         return false;
       }
@@ -138,7 +164,7 @@ namespace upnp {
         int pinholeAllowed;
 
         // Check if this firewall supports IPv6 pinholes
-        err = UPNP_GetFirewallStatus(urls->controlURL_6FC, data.IPv6FC.servicetype, &firewallEnabled, &pinholeAllowed);
+        auto err = UPNP_GetFirewallStatus(urls->controlURL_6FC, data.IPv6FC.servicetype, &firewallEnabled, &pinholeAllowed);
         if (err == UPNPCOMMAND_SUCCESS) {
           BOOST_LOG(debug) << "UPnP IPv6 firewall control available. Firewall is "sv
                            << (firewallEnabled ? "enabled"sv : "disabled"sv)
@@ -342,9 +368,11 @@ namespace upnp {
       // Refresh UPnP rules every few minutes. They can be lost if the router reboots,
       // WAN IP address changes, or various other conditions.
       do {
-        int err = 0;
-        device_t device {upnpDiscover(2000, nullptr, nullptr, 0, IPv4, 2, &err)};
-        if (!device || err) {
+        auto device = discover(IPv4);
+        if (shutdown_event->peek()) {
+          break;
+        }
+        if (!device) {
           BOOST_LOG(warning) << "Couldn't discover any IPv4 UPNP devices"sv;
           mapped = false;
           continue;

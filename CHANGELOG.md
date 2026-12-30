@@ -5,6 +5,8 @@ itself are in its own history.
 
 ## [Unreleased]
 
+- Stopping Caracal no longer waits for a UPnP search to finish. With no IPv6 gateway on the network, that search takes 16 seconds & repeats every two minutes.
+
 ## [2.5.2] - 2026-12-29
 
 - Stopping Caracal during a stream, as an update or a Windows restart does, no longer crashes it. It answered the client's open clipboard request after its HTTPS server was gone, so the rest of the stream's cleanup never ran.
