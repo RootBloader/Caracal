@@ -5,6 +5,8 @@ itself are in its own history.
 
 ## [Unreleased]
 
+## [2.5.2] - 2026-12-29
+
 - Stopping Caracal during a stream, as an update or a Windows restart does, no longer crashes it. It answered the client's open clipboard request after its HTTPS server was gone, so the rest of the stream's cleanup never ran.
 
 ## [2.5.1] - 2026-12-29
