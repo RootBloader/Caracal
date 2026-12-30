@@ -5,6 +5,8 @@ itself are in its own history.
 
 ## [Unreleased]
 
+- Stopping Caracal during a stream, as an update or a Windows restart does, no longer crashes it. It answered the client's open clipboard request after its HTTPS server was gone, so the rest of the stream's cleanup never ran.
+
 ## [2.5.1] - 2026-12-29
 
 - The installer is 16 MB smaller & an install takes 44 MB less space. `Caracal.exe` & the four tools no longer carry the debug info that came with the prebuilt FFmpeg & MSYS2 libraries. `Caracal.exe` went from 66 to 48 MB.

@@ -3834,7 +3834,9 @@ namespace nvhttp {
     // launch will store it in host_audio
     bool host_audio {};
 
-    https_server_t https_server {config::nvhttp.cert, config::nvhttp.pkey};
+    // Never destroyed. A clipboard or Crate request keeps its response until its stream ends, which
+    // at exit can be after this function returns, and even dropping a response uses the server.
+    auto &https_server = *new https_server_t {config::nvhttp.cert, config::nvhttp.pkey};
 
     https_server.identify_client = [](SSL *ssl) -> std::string {
       crypto::x509_t x509 {
